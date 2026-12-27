@@ -133,13 +133,18 @@ async function deviceStatus() {
   return (await fetch('/api/status', { method: 'POST', headers, body: JSON.stringify({ jwk }) })).json();
 }
 const home = () => !me ? 'today' : me.role === 'admin' ? 'admin' : me.role === 'counsellor' ? 'today' : 'team';
+// The Tour mode switch sits in the menu when signed in, and in the top corner on the sign-in screen.
+let tourSwitch;
+const placeSwitch = () => { if (tourSwitch) (me ? $('#nav') : document.body).append(tourSwitch); };
 function chrome() {
+  document.body.classList.toggle('kiosk', !!me?.kiosk);
   const links = !me || me.kiosk ? '' : me.role === 'admin' ? '<a href="#admin">Devices</a>' :
     (me.role !== 'counsellor' ? '<a href="#team">Team</a>' : '') + '<a href="#today">Today</a><a href="#walkin">Walk-in</a>';
   const security = demo && !me?.kiosk ? '<a href="#break">Security test</a>' : '';
   $('#nav').innerHTML = me && !me.kiosk ? `<b>EduCRM</b>${links}${security}<span class="sess" title="This device is approved and every view is logged">Secured · ${esc(device.id.slice(0, 6))}</span><a href="#out">Sign out ${esc(me.name)}</a>` : '';
   document.querySelectorAll('#nav a').forEach(l => l.classList.toggle('on', l.getAttribute('href') === (/^#m\d+$/.test(location.hash) ? '#team' : location.hash || '#' + home())));
   $('#mark').textContent = '';
+  placeSwitch();
 }
 async function login() {
   endLive(); me = null; chrome();
@@ -606,11 +611,101 @@ async function watchAlerts() {
   box.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => { try { await api('POST', `/api/alerts/${b.dataset.ok}/reviewed`, {}); watchAlerts(); } catch (x) { toast(x.message); } });
 }
 setInterval(watchAlerts, 3000);
+// Demo only: a short guided tour, so someone trying the site alone sees what matters without a presenter.
+function tour() {
+  const until = async sel => { for (let i = 0; i < 100; i++) { if ($(sel)) return $(sel); await new Promise(ok => setTimeout(ok, 100)); } throw new Error('That screen did not open. Try the step again.'); };
+  // pushState fires no hashchange, so the screen is drawn once and is ready when this returns.
+  const go = async hash => { if (location.hash !== '#' + hash) history.pushState(null, '', '#' + hash); scrollTo(0, 0); await route(); };
+  // Signs in as a demo account through the same checks as the form: device, password, then the 6-digit code.
+  const as = async role => {
+    if (me?.role === role && !me.kiosk) return;
+    endLive(); if (me) await api('POST', '/api/logout').catch(() => {}); me = null;
+    await enrol(); if (!(await deviceStatus()).device) await api('POST', '/api/device/demo-approve', { id: device.id });
+    const who = { username: role === 'lead' ? 'lead' : 'amit', password: 'demo-pass-2026' };
+    let r = await api('POST', '/api/login', who);
+    if (r.needCode) r = await api('POST', '/api/login', { ...who, code: r.demoCode });
+    me = r; today.total = undefined;
+  };
+  // Opens the student waiting longest for a reply.
+  const waiting = async () => {
+    await as('counsellor');
+    const { students } = await api('GET', '/api/students?tab=reply');
+    const s = students[0] || (await api('GET', '/api/students')).students[0];
+    await go('s' + s.id);
+  };
+  // Each step: title, hint, how to get there, and what to softly light up once there.
+  const steps = [
+    ['A counsellor’s day', 'The most urgent student comes first, and every phone number is masked.', async () => { await as('counsellor'); await go('today'); }, '#up > *'],
+    ['A message arrives', 'You play the student: press Demo reply. An SMS lands on the same timeline as web chat and WhatsApp.', async () => {
+      await waiting();
+      const channel = await until('#ch'); channel.value = 'sms'; channel.dispatchEvent(new Event('change'));
+    }, '#sim'],
+    ['Try to leak a number', 'A number is already typed in the reply box: press Send and see what happens.', async () => {
+      await waiting();
+      (await until('#text')).value = 'Call me on 98123 45670';
+    }, '#send'],
+    ['After the call', 'Pick what happened and save it. Set the next follow-up below, or move the stage at the top.', async () => {
+      await as('counsellor');
+      await go('s' + (await api('GET', '/api/students')).students[0].id);
+    }, '.tile:has(> label #outcome)'],
+    ['The team lead finds out', 'Blocked messages wait here for review. Click a counsellor to see how they are doing.', async () => { await as('lead'); await go('team'); }, '#alerts'],
+    ['Try to steal the data', 'Press “Attempt all”. Each attempt sends a real request to the server.', async () => { if (!me) await as('counsellor'); await go('break'); }, '#all'],
+    ['Enquire as a student', 'Open the student page in a new tab. A new enquiry goes to a counsellor automatically.', async () => {}, null],
+  ];
+  const box = document.createElement('aside');
+  box.id = 'tour'; box.setAttribute('aria-label', 'Guided tour');
+  document.body.append(box);
+  let at = -1, open = true, busy = false;
+  try { open = localStorage.getItem('tour') !== 'off'; } catch {}
+  const dim = () => document.querySelectorAll('.tour-glow').forEach(e => e.classList.remove('tour-glow'));
+  // Lights up the thing to look at. It never blocks a click, and goes out as soon as it is used.
+  const glow = async sel => {
+    dim(); if (!sel) return;
+    const el = await until(sel).catch(() => null); if (!el || !open) return;
+    el.classList.add('tour-glow'); el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    el.addEventListener('click', () => el.classList.remove('tour-glow'), { once: true });
+  };
+  const show = async i => {
+    if (busy) return;
+    busy = true; draw();
+    try { await steps[i][2](); at = i; busy = false; draw(); await glow(steps[i][3]); }
+    catch (x) { busy = false; draw(); toast(x.message); }
+  };
+  // Off means the plain demo: no card and no highlights.
+  const setMode = on => {
+    open = on; if (!on) dim();
+    try { localStorage.setItem('tour', on ? 'on' : 'off'); } catch {}
+    draw();
+  };
+  tourSwitch = document.createElement('button');
+  tourSwitch.type = 'button'; tourSwitch.id = 'tourmode'; tourSwitch.setAttribute('role', 'switch');
+  tourSwitch.innerHTML = 'Tour mode <i aria-hidden="true"></i>';
+  tourSwitch.onclick = () => setMode(!open);
+  placeSwitch();
+  const draw = () => {
+    box.hidden = !open; tourSwitch.setAttribute('aria-checked', open);
+    // The outcome form sits on the right, so the card moves left for that stop.
+    box.classList.toggle('left', at === 3);
+    if (at < 0) box.innerHTML = `<p class="eyebrow">✦ Tour mode</p><h2>See EduCRM in 3 minutes</h2><p>Seven short stops. The tour signs in for you, through the same checks staff face: office network (simulated here), approved device, password and a 6-digit code.</p><div class="tour-acts"><button type="button" class="go" data-t="0">Start the tour</button><button type="button" class="quiet" data-t="shut">Explore on my own</button></div>`;
+    else box.innerHTML = `<div class="tour-top"><p class="eyebrow">✦ Stop ${at + 1} of ${steps.length}</p><button type="button" class="min" data-t="shut" aria-label="Turn tour mode off">×</button></div><h2>${steps[at][0]}</h2><p>${steps[at][1]}</p>${at === steps.length - 1 ? '<a class="ext" href="/apply" target="_blank" rel="noopener">Open the student page ↗</a><p class="cost">Cost: about ₹98 per counsellor per month.</p>' : ''}
+      <div class="tour-dots">${steps.map((s, i) => `<button type="button" data-t="${i}" aria-label="Stop ${i + 1}: ${s[0]}" aria-current="${i === at}"></button>`).join('')}</div>
+      <div class="tour-acts">${at ? `<button type="button" class="quiet" data-t="${at - 1}">Back</button>` : ''}<button type="button" class="go" data-t="${at + 1 < steps.length ? at + 1 : 'end'}">${at + 1 < steps.length ? 'Next' : 'Finish'}</button></div>`;
+    if (busy) box.querySelectorAll('button').forEach(b => b.disabled = true);
+    box.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
+      const t = b.dataset.t;
+      if (t === 'end') { at = -1; return setMode(false); }
+      if (t === 'shut') return setMode(false);
+      show(Number(t));
+    });
+  };
+  draw();
+}
 (async () => {
   demo = (await (await fetch('/api/config')).json()).demo;
   if (demo) $('#demo').innerHTML = 'Demonstration with fictional data. Office network, phone calls, WhatsApp, SMS and email are simulated. <a href="/apply" target="_blank" rel="noopener">Student page ↗</a> <a href="/phone" target="_blank" rel="noopener">Student inbox (simulated) ↗</a>';
   await enrol().catch(() => {}); if (device) me = await api('GET', '/api/me').catch(() => null);
   idle(); await route();
+  if (demo) tour();
   setTimeout(() => $('#splash')?.remove(), 2200);
 })();
 }
