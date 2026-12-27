@@ -627,3 +627,15 @@ body #tour.mini span{font-size:13px;font-weight:600;line-height:1.25;padding:0 4
 body.office #tour.mini button,body.apply #tour.mini button{padding:8px 13px;flex:none}
 body #tour[hidden]{display:none}body.kiosk #tour{display:none}
 body:has(#tour.mini) main{padding-bottom:90px}
+body.apply #tour .tour-dots button:not([aria-current=true]),body.office #tour .tour-dots button:not([aria-current=true]){background:#1c214055}
+
+/* tour: steady size and gentle movement */
+@view-transition{navigation:auto}
+body #tour:not(.mini):not([hidden]){display:flex;flex-direction:column;min-height:430px;animation:tour-pop .3s cubic-bezier(.2,.8,.2,1)}
+body #tour:not(.mini) .tour-acts{margin-top:auto}
+body #tour.mini{animation:tour-mini .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes tour-pop{from{opacity:0;scale:.95}}@keyframes tour-mini{from{opacity:0;translate:0 14px}}
+body #tour>*{transition:opacity .2s}body #tour.swap>*{opacity:0;transition:none}
+body #tour button:disabled{opacity:.9;cursor:progress}
+body #app{transition:opacity .22s}body.tour-moving #app{opacity:.3}
+@media(prefers-reduced-motion:reduce){body #tour,body #tour.mini,body #tour>*,body #app{animation:none!important;transition:none}@view-transition{navigation:none}}

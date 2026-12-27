@@ -74,8 +74,7 @@ function startScene(box) {
 // ---------- guided tour (demo only): starts on the student page and follows one student into the CRM ----------
 // Each step: page, title, what is happening, what to do, why it matters.
 const TOUR = [
-  ['apply', 'A student finds you', 'This is the public enquiry page. No login, and nothing here can reach other students.', 'We have filled the form with a made-up student. Look it over, or change anything.', 'Consent is ticked and saved with the time, which you need before contacting anyone.'],
-  ['apply', 'Prove the mobile number', 'The page sends a 6-digit code to the number. In this demo it appears on screen, because no SMS is sent.', 'The code has been entered for you.', 'The code stops someone enquiring with a stranger’s number.'],
+  ['apply', 'A student enquires', 'This is the public enquiry page, with no login. We have filled in a made-up student and confirmed the number with a 6-digit code (shown on screen, as this demo sends no SMS).', 'Look over the form. Next step sends it.', 'The code stops someone enquiring with a stranger’s number, and consent is saved with the time.'],
   ['apply', 'The enquiry arrives', 'The CRM saves the student, encrypts the number and hands the enquiry to a counsellor automatically.', 'Type a question in the box and press Send. You are the student.', 'Nobody had to copy a number into a spreadsheet or a personal phone.'],
   ['office', 'Now you are the counsellor', 'We have signed in as the counsellor who got your enquiry. Your student is in the work queue.', 'Find “Tour Student” (shown as Tour S.) in the list.', 'Sign-in needed an approved device, a password and a 6-digit code. The office network is simulated here.'],
   ['office', 'The number is hidden', 'This is the student’s own page, with every channel on one timeline.', 'Look at the number beside the call buttons.', 'The counsellor can call and message, but never sees the full number, so it cannot be taken away.'],
@@ -112,23 +111,30 @@ function guidedTour(page, runs, toast) {
     tourStore.set('tourAt', i);
     if (i < 0) { at = -1; dim(); return draw(); }
     if (TOUR[i][0] !== page) return location.assign(TOUR[i][0] === 'apply' ? '/apply' : '/');
-    at = i; busy = true; dim(); draw();
-    try { await runs[i][0](); busy = false; draw(); await glow(runs[i][1]); }
-    catch (x) { busy = false; draw(); toast(x.message); }
+    // Fade out, change the words and the screen behind, then fade both back in.
+    busy = true; dim();
+    box.querySelectorAll('button').forEach(b => b.disabled = true);
+    box.classList.add('swap'); document.body.classList.add('tour-moving');
+    await new Promise(ok => setTimeout(ok, 180));
+    at = i; draw(); box.classList.add('swap'); box.offsetWidth; box.classList.remove('swap');
+    let problem;
+    try { await runs[i][0](); } catch (x) { problem = x; }
+    busy = false; draw(); document.body.classList.remove('tour-moving');
+    if (problem) return toast(problem.message);
+    await glow(runs[i][1]);
   };
   const setMode = on => { mini = false; open = on; if (!on) dim(); tourStore.set('tour', on ? 'on' : 'off'); draw(); };
   const draw = () => {
     box.hidden = !open; sw.setAttribute('aria-checked', open);
-    box.classList.toggle('left', at === 7);
     box.classList.toggle('mini', mini);
     const button = (cls, to, label) => `<button type="button" class="${cls}" data-t="${to}">${label}</button>`;
     if (mini) box.innerHTML = at < 0 ? `<span><small>Tour</small>Follow one student</span>${button('quiet', 'grow', 'Open')}`
       : `${button('quiet', at - 1, '←')}<span><small>Step ${at + 1} of ${TOUR.length}</small>${TOUR[at][1]}</span>${button('quiet', 'grow', 'Read')}${button('go', at + 1 < TOUR.length ? at + 1 : 'end', at + 1 < TOUR.length ? '→' : 'Finish')}`;
-    else if (at < 0) box.innerHTML = `<p class="eyebrow">✦ Tour mode</p><h2>Follow one student</h2><p>You start as a student sending an enquiry, then see it reach the counsellor, the team lead and the security test. ${TOUR.length} steps.</p><div class="tour-acts">${button('go', 'start', 'Start at the enquiry page')}${saved >= 0 ? button('quiet', saved, `Resume step ${saved + 1}`) : ''}${button('quiet', 'mini', 'Explore on my own')}</div>`;
+    else if (at < 0) box.innerHTML = `<p class="eyebrow">✦ Tour mode</p><h2>Follow one student</h2><p>You start as a student sending an enquiry, then see it reach the counsellor, the team lead and the security test. ${TOUR.length} steps.</p><div class="tour-acts">${button('go', 'start', 'Start at the enquiry page')}${saved >= 0 && saved < TOUR.length ? button('quiet', saved, `Resume step ${saved + 1}`) : ''}${button('quiet', 'mini', 'Explore on my own')}</div>`;
     else {
       const [, title, what, todo, why] = TOUR[at];
       box.innerHTML = `<div class="tour-top"><p class="eyebrow">✦ Step ${at + 1} of ${TOUR.length}</p><button type="button" class="min" data-t="shut" aria-label="Turn tour mode off">×</button></div><h2>${title}</h2>
-        <p>${busy ? 'Setting up this step…' : what}</p><p class="turn"><b>Your turn</b> ${todo}</p><p class="why-it"><b>Why it matters</b> ${why}</p>
+        <p>${what}</p><p class="turn"><b>Your turn</b> ${todo}</p><p class="why-it"><b>Why it matters</b> ${why}</p>
         <div class="tour-dots">${TOUR.map((s, i) => `<button type="button" data-t="${i}" aria-label="Step ${i + 1}: ${s[1]}" aria-current="${i === at}"></button>`).join('')}</div>
         <div class="tour-acts">${button('go wide', 'mini', 'Try it now')}${button('quiet', at - 1, at ? '← Previous step' : '← Back')}${button('quiet next', at + 1 < TOUR.length ? at + 1 : 'end', at + 1 < TOUR.length ? 'Next step →' : 'Finish')}</div>`;
     }
@@ -716,23 +722,24 @@ function tour() {
   const input = sel => until(() => $(sel));
   const LEAK = 'Call me on 98123 45670';
   const runs = {
-    3: [async () => { await as(owner()); await go('today'); }, () => [...document.querySelectorAll('#rows .row')].find(r => r.textContent.includes('Tour S.')) || $('#rows')],
-    4: [open, '[data-call]'],
-    5: [async () => { await open(); const ch = await input('#ch'); ch.value = 'sms'; ch.dispatchEvent(new Event('change')); }, '#sim'],
-    6: [async () => { await open(); (await input('#text')).value = LEAK; }, '#send'],
-    7: [open, '.tile:has(> label #outcome)'],
-    8: [async () => {
+    2: [async () => { await as(owner()); await go('today'); }, () => [...document.querySelectorAll('#rows .row')].find(r => r.textContent.includes('Tour S.')) || $('#rows')],
+    3: [open, '[data-call]'],
+    4: [async () => { await open(); const ch = await input('#ch'); ch.value = 'sms'; ch.dispatchEvent(new Event('change')); }, '#sim'],
+    5: [async () => { await open(); (await input('#text')).value = LEAK; }, '#send'],
+    6: [open, '.tile:has(> label #outcome)'],
+    7: [async () => {
       // Make sure there is something to see, even if Send was not pressed.
       const id = await student();
       await api('POST', `/api/students/${id}/send`, { channel: 'sms', text: LEAK }).catch(() => {});
       await as(owner() === 'ravi' ? 'manager' : 'lead'); await go('team');
     }, '#alerts'],
-    9: [async () => { await as(owner()); await go('break'); }, '#all'],
+    8: [async () => { await as(owner()); await go('break'); }, '#all'],
   };
   tourSwitch = guidedTour('office', runs, toast);
   placeSwitch();
 }
 (async () => {
+  if (Number(tourStore.get('tourAt') ?? -1) >= 0 && tourStore.get('tour') !== 'off') $('#splash')?.remove();
   demo = (await (await fetch('/api/config')).json()).demo;
   if (demo) $('#demo').innerHTML = 'Demonstration with fictional data. Office network, phone calls, WhatsApp, SMS and email are simulated. <a href="/apply" target="_blank" rel="noopener">Student page ↗</a> <a href="/phone" target="_blank" rel="noopener">Student inbox (simulated) ↗</a>';
   await enrol().catch(() => {}); if (device) me = await api('GET', '/api/me').catch(() => null);
@@ -953,9 +960,8 @@ api('GET', '/api/config').then(c => {
   // Going back shows the filled form again; the enquiry already sent stays in the CRM.
   const again = async () => { tourStore.set('tourWho', ''); await fill(); };
   guidedTour('apply', {
-    0: [async () => { if (sent()) await again(); else await fill(); }, '[name=name]'],
-    1: [async () => { if (sent()) await again(); await confirmNumber(); }, '#otp'],
-    2: [submit, '#c'],
+    0: [async () => { if (sent()) await again(); await confirmNumber(); }, '#f button.full'],
+    1: [submit, '#c'],
   }, toast);
 });
 }
