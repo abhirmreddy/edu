@@ -834,6 +834,13 @@ const PAGES = {
 <body class="apply"><main id="app"></main><div id="toast" role="status"></div><script src="/options.js"></script><script src="/client.js"></script></body></html>`
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+// Read once at startup. Restart the server after editing these files.
+const STATIC = new Map([
+  ['/client.js', fs.readFileSync(path.join(__dirname, 'client.js'))],
+  ['/style.css', fs.readFileSync(path.join(__dirname, 'style.css'))],
+  ['/logo.svg', LOGO],
+  ['/options.js', `const OPTIONS = ${JSON.stringify(OPTIONS)};`],
+]);
 const server = http.createServer((req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -846,14 +853,13 @@ const server = http.createServer((req, res) => {
     return res.end(challenge ?? 'Refused');
   }
   if (!url.pathname.startsWith('/api/')) {
-    if (url.pathname === '/options.js') { res.setHeader('Content-Type', TYPES['.js']); return res.end(`const OPTIONS = ${JSON.stringify(OPTIONS)};`); }
     if (url.pathname === '/phone' && DEMO) { res.setHeader('Content-Type', TYPES['.html']); return res.end(PHONE_PAGE); }
     if (PAGES[url.pathname]) { res.setHeader('Content-Type', TYPES['.html']); return res.end(PAGES[url.pathname]); }
-    if (url.pathname === '/logo.svg') { res.setHeader('Content-Type', TYPES['.svg']); return res.end(LOGO); }
-    const file = { '/client.js': 'client.js', '/style.css': 'style.css' }[url.pathname];
+    const file = STATIC.get(url.pathname);
     if (!file) { res.writeHead(404); return res.end('Not found'); }
-    res.setHeader('Content-Type', TYPES[path.extname(file)]);
-    return res.end(fs.readFileSync(path.join(__dirname, file)));
+    res.setHeader('Content-Type', TYPES[path.extname(url.pathname)]);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.end(file);
   }
   const chunks = []; let size = 0;
   req.on('data', c => { size += c.length; if (size > (req.url === '/api/whatsapp' ? 100000 : req.url.startsWith('/api/call') || /\/live$/.test(req.url) ? 40000 : 10000)) req.destroy(); else chunks.push(c); });

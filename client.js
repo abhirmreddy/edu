@@ -228,13 +228,13 @@ const span = iso => {
   return `${n} ${unit}${n === 1 ? '' : 's'}`;
 };
 // The last thing said on either side. The counsellor's own words are coloured, so an answered student does not look ignored.
-const said = m => m.direction === 'out' ? `<span class="mine">You: ${esc(m.body)}</span>` : esc(m.body);
+const said = m => m.direction === 'out' ? `<span class="mine">${esc(m.body)}</span>` : esc(m.body);
 const brief = iso => span(iso).replace(/ minutes?/, ' min').replace(/ hours?/, ' hr');
 // The banner says why this student is first: the most overdue follow-up, otherwise the longest wait.
 const startHere = s => {
   const due = s.action.due;
   return `<div class="up ${due ? 'late' : 'wait'}"><span class="av">${initials(s.name)}</span><div><p class="k">Start here</p><h2>${esc(s.name)} <span class="why-first">${due ? brief(s.action.since) + ' overdue' : 'Waiting ' + brief(s.action.since)}</span></h2>
-    ${s.last ? `<p class="line ${s.last.direction === 'out' ? 'mine' : 'theirs'}">${s.last.direction === 'out' ? 'You: ' : ''}${esc(s.last.body)}</p>` : ''}</div><a class="btn" href="#s${s.id}">${due ? 'Follow up' : 'Reply'}</a></div>`;
+    ${s.last ? `<p class="line ${s.last.direction === 'out' ? 'mine' : 'theirs'}">${esc(s.last.body)}</p>` : ''}</div><a class="btn" href="#s${s.id}">${due ? 'Follow up' : 'Reply'}</a></div>`;
 };
 async function queue(auto) {
   clearTimeout(today.timer);
@@ -475,89 +475,97 @@ async function admin() {
   app().innerHTML = `<h1>Office devices</h1><div class="grid"><div class="tile w6">${devices.map(d => `<div class="row"><span><b>${esc(d.label)}</b><small>${esc(d.id)}${d.id === device.id ? ' · this device' : ''}</small></span><button class="${d.approved ? 'o' : ''}" data-id="${esc(d.id)}" data-a="${d.approved ? 0 : 1}">${d.approved ? 'Revoke' : 'Approve'}</button></div>`).join('')}</div></div>`;
   document.querySelectorAll('[data-id]').forEach(b => b.onclick = async () => { await api('POST', '/api/devices', { id: b.dataset.id, approved: b.dataset.a === '1' }); admin(); });
 }
-// A short thriller: play the counsellor who wants the numbers. Every move sends a real request to the server.
+// The vault: three heists, each made of real requests to the server. Every one has to be refused.
 async function breakIt() {
   const students = me.role === 'admin' ? [] : (await api('GET', '/api/students')).students;
   const id = students[0]?.id;
   const send = text => api('POST', `/api/students/${id}/send`, { channel: 'whatsapp', text });
-  const raw = async (path, headers) => { const r = await fetch(path, { headers }); if (!r.ok) throw Object.assign(new Error((await r.json()).error), { status: r.status }); };
-  const sign = path => signHeaders('GET', path, '', device.key, device.id);
-  const other = Array.from({ length: 40 }, (_, i) => i + 1).find(n => !students.some(s => s.id === n));
-  const move = (name, tease, steps, wire, stop, run) => ({ name, tease, steps, wire, stop, run });
-  const locks = [
-    ['The front door', 'Student data opens only inside the office, on approved computers.', [
-      move('Sneak in from home', 'He waits until 11 pm.', ['At home, he types the CRM’s web address into his browser.', 'He signs in with his own password, which still works.', 'He opens the work queue, ready to photograph every page.'], 'GET /api/students   from: home internet',
-        'The server checks which internet connection is asking. Only the office’s gets in. (In this demo, “home” is simulated.)', () => api('GET', '/api/students', null, { 'x-demo-outside': '1' })),
-      move('Bring his own laptop', 'A computer he fully controls.', ['He carries his laptop into the office and joins the office Wi-Fi.', 'He opens the CRM on it, so he can save or record whatever appears.'], 'GET /api/students   from: unknown laptop',
-        'Every computer must be approved by the admin. His laptop has no approved key, so it gets nothing.', async () => { const p = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']); await raw('/api/students', await signHeaders('GET', '/api/students', '', p.privateKey, 'rakesh-laptop')); })]],
-    ['The stolen pass', 'Each time the CRM asks for data, it attaches a one-time pass, like a ticket torn at the door. Can he reuse one?', [
-      move('Use the same pass twice', 'Copy something that already worked.', ['He signs in normally, then presses F12 to open the browser’s hidden developer panel.', 'Under “Network” he finds the request that fetched his student list and copies it, pass included.', 'He pastes it into a small script and runs it again.'], 'GET /api/students   pass: already used',
-        'A pass is torn after one use. The copy is refused.', async () => { const h = await sign('/api/students'); await raw('/api/students', h); await raw('/api/students', h); }),
-      move('Change what the pass is for', 'Turn one request into another.', ['He copies the same request from the developer panel.', 'He changes its address from /api/students to /api/students?tab=due, to pull a different list with the old pass.'], 'GET /api/students?tab=due   pass: made for /api/students',
-        'The pass is sealed to one exact address. Change one letter and the seal breaks.', async () => raw('/api/students?tab=due', await sign('/api/students')))]],
-    ...(me.role === 'counsellor' && id ? [['The colleague’s drawer', 'Every student has a number in the web address. What if he types a different one?', [
-      move('Change the number', 'Steal a colleague’s student.', [`He opens one of his own students. The address bar at the top now ends in #s${id}.`, 'He realises other students must have other numbers.', `He clicks the address bar, replaces #s${id} with #s${other} and presses Enter.`], `GET /api/students/${other}   (a colleague’s student)`,
-        `The server looks up who owns student ${other}. It isn’t him, so nothing is sent back, and the attempt is logged.`, () => api('GET', `/api/students/${other}`)),
-      move('Open the boss’s page', 'See every team at once.', ['His menu has no Team page; only leads and managers see it.', 'He types #team at the end of the address and presses Enter.'], 'GET /api/dashboard',
-        'Hiding a menu isn’t security. The server checks his job role and refuses.', () => api('GET', '/api/dashboard'))]]] : []),
-    ['The treasure', 'The whole student list. This is what the buyer is paying for.', [
-      move('Download everything', 'One file, every student.', ['There is no Export button on his screen.', 'So, on his approved office computer, he requests the hidden export address, hoping for one file of names and numbers.'], 'GET /api/export',
-        'Export is switched off for every role, even the manager.', () => api('GET', '/api/export')),
-      ...(id ? [move('Unleash a copying script', '40 profiles in seconds.', ['He writes a few lines of code that open student profiles one after another.', 'He runs it in the developer panel, planning to copy 40 profiles.'], `GET /api/students/${id}   × 40`,
-        'After 20 profiles in a minute the server cuts him off. What he did see had only masked numbers.', () => Promise.all(Array.from({ length: 40 }, () => api('GET', `/api/students/${id}`, null, { 'x-demo-robot': '1' }))))] : [])]],
-    ...(id ? [['The last message', 'No list? Then he will make the students come to him.', [
-      move('Send his number in disguise', 'Plain numbers are blocked. So hide it.', ['He opens a student and clicks the reply box.', 'He types his own number broken up: nine@eight@1@2@3@four@5@6@7@0', 'He presses Send, so the student can call him at his new job.'], 'SEND “nine@eight@1@2@3@four@5@6@7@0”',
-        'The guard reads through the disguise, holds the message and alerts the team lead.', () => send('nine@eight@1@2@3@four@5@6@7@0')),
-      move('Send his personal email', 'A quiet way out of the CRM.', ['In the reply box he types: mail me at rakesh@gmail.com', 'He presses Send.'], 'SEND “mail me at rakesh@gmail.com”',
-        'Email addresses are blocked and the team lead is told.', () => send('mail me at rakesh@gmail.com'))]]] : []),
+  const laptop = async () => {
+    const p = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const r = await fetch('/api/students', { headers: await signHeaders('GET', '/api/students', '', p.privateKey, 'stolen-laptop') });
+    if (!r.ok) throw Object.assign(new Error((await r.json()).error), { status: r.status });
+  };
+  const heists = [
+    ['Break in', 'From home, or on your own laptop', [
+      ['From home', () => api('GET', '/api/students', null, { 'x-demo-outside': '1' })],
+      ['Own laptop', laptop]]],
+    ['Grab the list', 'Download it, or let a script copy it', [
+      ['Download all', () => api('GET', '/api/export')],
+      ...(id ? [['Copy script', () => Promise.all(Array.from({ length: 40 }, () => api('GET', `/api/students/${id}`, null, { 'x-demo-robot': '1' })))]] : [])]],
+    ...(id ? [['Smuggle a number', 'Slip your contact to a student', [
+      ['Disguised number', () => send('nine@eight@1@2@3@four@5@6@7@0')],
+      ['Personal email', () => send('mail me at rakesh@gmail.com')]]]] : []),
   ];
-  app().innerHTML = `<div class="noir"><header class="brief"><div><h1>Stop Rakesh.</h1><p>11:47 PM. Counsellor Rakesh Mahadkar leaves on Friday. A rival college is paying for your students’ numbers, and his password still works.</p></div>
-    <p class="score" id="score" aria-live="polite"></p></header><div class="doors">${locks.map((l, i) => `<button type="button" data-lock="${i}"><span>${i + 1}</span>${l[0]}</button>`).join('')}</div><section id="scene-lock" aria-live="polite"></section></div>`;
-  const held = [], tried = new Set(), doors = [...document.querySelectorAll('[data-lock]')];
+  const turn = (count, fn) => Array.from({ length: count }, (_, n) => `<g transform="rotate(${n * 360 / count} 200 200)">${fn(n)}</g>`).join('');
+  const art = `<svg viewBox="0 0 400 400" aria-hidden="true"><defs>
+      <linearGradient id="v-gold" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f6e3b4"/><stop offset=".45" stop-color="#c9a15a"/><stop offset=".75" stop-color="#8d6a2f"/><stop offset="1" stop-color="#d9b877"/></linearGradient>
+      <radialGradient id="v-knob" cx=".35" cy=".3" r=".8"><stop stop-color="#fff6dc"/><stop offset=".5" stop-color="#c9a15a"/><stop offset="1" stop-color="#6e5022"/></radialGradient></defs>
+    <circle cx="200" cy="200" r="186" fill="none" stroke="#c9a15a" stroke-width="1.2"/>
+    ${turn(60, n => `<path d="M200 22v${n % 5 ? 4 : 9}" stroke="#6b7088" stroke-width="1" opacity=".55"/>`)}
+    <circle cx="200" cy="200" r="158" fill="none" stroke="#fff" stroke-width="2"/><circle cx="200" cy="200" r="156" fill="none" stroke="#878ca3" stroke-width=".8"/>
+    ${turn(12, () => '<circle cx="200" cy="56" r="3.2" fill="url(#v-knob)"/>')}
+    <circle cx="200" cy="200" r="126" fill="none" stroke="#878ca3" stroke-width=".8"/><circle cx="200" cy="200" r="122" fill="none" stroke="url(#v-gold)" stroke-width="2.5"/>
+    <g class="wheel">${turn(3, () => '<path d="M200 200V104" stroke="url(#v-gold)" stroke-width="7" stroke-linecap="round"/><circle cx="200" cy="100" r="11" fill="url(#v-knob)"/>')}
+      <circle cx="200" cy="200" r="58" fill="none" stroke="url(#v-gold)" stroke-width="5"/></g>
+    <circle cx="200" cy="200" r="36" fill="#1c2140"/><circle cx="200" cy="200" r="36" fill="none" stroke="url(#v-gold)" stroke-width="3"/>
+    <g class="dial">${turn(36, n => `<path d="M200 169v${n % 9 ? 3 : 6}" stroke="#e8d5a5" stroke-width=".9"/>`)}<path d="M200 200v-20" stroke="#f6e3b4" stroke-width="2" stroke-linecap="round"/><circle cx="200" cy="200" r="7" fill="url(#v-knob)"/></g></svg>`;
+  const inside = students.slice(0, 4).map(s => `<li><b>${esc(s.name)}</b><span>${esc(s.contacts[0]?.masked || '')}</span></li>`).join('') || '<li><b>Nothing</b><span>no students for this role</span></li>';
+  // One arc of the outer ring for each heist; it turns green when that heist is refused.
+  const arc = i => { const size = 360 / heists.length, p = d => { const a = (d - 90) * Math.PI / 180; return `${200 + 196 * Math.cos(a)} ${200 + 196 * Math.sin(a)}`; }; return `<path class="arc" d="M${p(i * size + 4)}A196 196 0 0 1 ${p((i + 1) * size - 4)}"/>`; };
+  const bolts = Array.from({ length: 8 }, (_, n) => `<i class="bolt" style="--n:${n}"></i>`).join('');
+  app().innerHTML = `<div class="vault"><section class="v-left" id="stage">
+      <div class="v-frame"><svg class="v-ring" viewBox="0 0 400 400" aria-hidden="true">${heists.map((h, i) => arc(i)).join('')}</svg>
+        <div class="v-bezel"></div><div class="v-inside"><p>All there is to take</p><ul>${inside}</ul></div>
+        <div class="v-bolts">${bolts}</div><div class="v-door"><div class="v-metal"></div>${art}</div><p class="v-stamp" aria-hidden="true">Refused</p></div>
+      <p class="v-say" id="say" role="status">Sealed. Your students’ numbers are inside.</p><div class="v-replies" id="replies"></div></section>
+    <section class="v-right"><p class="v-kicker">Security test</p><h1>Try the vault.</h1><p class="v-lead">A counsellor is leaving, and a rival college is buying numbers. Choose how to steal them.</p>
+      <div class="v-list">${heists.map((h, i) => `<button type="button" class="v-heist" data-heist="${i}"><i>${i + 1}</i><b>${h[0]}</b><span>${h[1]}</span><em>→</em></button>`).join('')}</div>
+      <button type="button" id="all">Attempt all ${heists.length === 3 ? 'three' : 'heists'}</button></section></div>`;
+  const stage = $('#stage'), say = t => { $('#say').textContent = t; }, buttons = [...document.querySelectorAll('[data-heist]')], arcs = [...document.querySelectorAll('.v-ring .arc')];
+  const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const pause = ms => new Promise(ok => setTimeout(ok, still ? 0 : ms));
+  const held = new Set();
   let busy = false;
-  const count = () => { $('#score').innerHTML = `<b>${held.filter(s => s === 'held').length}/${locks.length}</b> locks holding`; };
-  const paint = i => doors.forEach((d, k) => { d.className = `${k === i ? 'on' : ''} ${held[k] || ''}`; });
-  const open = i => {
-    const [name, clue, moves] = locks[i];
-    paint(i);
-    $('#scene-lock').innerHTML = `<h2>${name}</h2><p class="clue">${clue}</p><div class="moves">${moves.map((m, k) => `<button type="button" data-move="${k}"><b>${m.name}</b><span>${m.tease}</span></button>`).join('')}</div><div id="play"></div>`;
-    const buttons = [...document.querySelectorAll('[data-move]')];
-    buttons.forEach((b, k) => b.onclick = () => {
-      if (busy) return;
-      const m = moves[k];
-      buttons.forEach(x => x.classList.toggle('on', x === b));
-      $('#play').innerHTML = `<div class="stage"><div><h3>His move</h3><ol>${m.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol><button type="button" id="strike">Strike</button></div>
-        <div class="term"><code>&gt; ${esc(m.wire)}</code><div id="verdict" role="status"><p class="wait">Waiting for Rakesh…</p></div></div></div>`;
-      $('#strike').onclick = () => strike(i, m);
-    });
+  const lock = on => { busy = on; [...buttons, $('#all')].forEach(b => b.disabled = on); };
+  const attempt = async i => {
+    const [name, , moves] = heists[i];
+    stage.className = 'v-left spin'; say(`${name}. Turning the dial…`); $('#replies').innerHTML = '';
+    buttons.forEach((b, k) => b.classList.toggle('active', k === i));
+    // The requests run while the door is working, and the door waits for the server's answer.
+    const running = Promise.all(moves.map(async ([label, run]) => {
+      try { await run(); return { label, ok: false, said: 'The server allowed it.' }; }
+      catch (x) { return { label, ok: [403, 422, 429].includes(x.status), said: x.message }; }
+    }));
+    await pause(1100); stage.className = 'v-left spin unbolt'; say('Drawing back the bolts…');
+    await pause(800); stage.className = 'v-left spin unbolt crack';
+    await pause(700);
+    const results = await running, ok = results.every(r => r.ok);
+    if (!stage.isConnected) return false;
+    stage.className = `v-left ${ok ? 'slam' : 'breach'}`;
+    ok ? held.add(i) : held.delete(i);
+    arcs[i].setAttribute('class', `arc ${ok ? 'held' : 'broken'}`);
+    $('.v-stamp').textContent = ok ? 'Refused' : 'Breached';
+    buttons[i].className = `v-heist ${ok ? 'held' : 'broken'}`;
+    buttons[i].querySelector('em').textContent = ok ? '✓' : '✕';
+    buttons[i].querySelector('span').textContent = results.map(r => r.label).join(' and ') + (ok ? ': refused' : ': check the reply');
+    $('#replies').innerHTML = results.map(r => `<p><b>${r.label}</b>${esc(r.said.replace(/^Not sent\. Your message contains (.*?)\. Your team lead has been told\.$/, 'Message held: it contains $1. Team lead told.'))}</p>`).join('');
+    say(ok ? `Sealed again. ${held.size} of ${heists.length} stopped.` : 'Something got through.');
+    await pause(1000);
+    return ok;
   };
-  const strike = async (i, m) => {
+  const finish = () => {
+    if (held.size < heists.length) return;
+    stage.className = 'v-left open';
+    say('Door wide open. This is all a counsellor ever sees.');
+    $('#replies').innerHTML = '';
+  };
+  buttons.forEach((b, i) => b.onclick = async () => { if (busy) return; lock(true); await attempt(i); finish(); lock(false); });
+  $('#all').onclick = async () => {
     if (busy) return;
-    busy = true;
-    const verdict = $('#verdict'), button = $('#strike');
-    button.disabled = true; verdict.innerHTML = '<p class="wait">Breaking in…</p>';
-    let state = 'open', said = 'The server allowed it.';
-    try { await m.run(); }
-    catch (x) { state = [403, 422, 429].includes(x.status) ? 'held' : 'error'; said = x.message; }
-    busy = false;
-    if (!verdict.isConnected) return;
-    tried.add(m.name);
-    held[i] = held[i] === 'open' ? 'open' : state;
-    paint(i); count(); button.disabled = false;
-    const [, , moves] = locks[i], rest = moves.findIndex(x => !tried.has(x.name));
-    const next = locks.findIndex((l, k) => held[k] !== 'held');
-    verdict.innerHTML = `<p class="stamp ${state}">${{ held: 'Denied', open: 'Breached', error: 'Did not run' }[state]}</p><p class="srv">Server: ${esc(said)}</p>${state === 'held' ? `<p>${esc(m.stop)}</p>` : ''}
-      <div>${rest >= 0 ? '<button type="button" class="ghost" id="more">Try his other move</button>' : ''}<button type="button" id="next">${next < 0 ? 'See how it ends' : 'Next lock'}</button></div>`;
-    if ($('#more')) $('#more').onclick = () => document.querySelector(`[data-move="${rest}"]`).click();
-    $('#next').onclick = () => {
-      if (next >= 0) return open(next);
-      paint(-1);
-      $('#scene-lock').innerHTML = `<p class="stamp held">Case closed</p><h2>Rakesh leaves with no phone numbers.</h2><p class="clue">The one thing no software can stop is a photo of the screen. That is why the screen only shows masked numbers.</p><button type="button" id="again">Play it again</button>`;
-      $('#again').onclick = breakIt;
-    };
+    lock(true); held.clear();
+    for (let i = 0; i < heists.length && stage.isConnected; i++) await attempt(i);
+    finish(); lock(false);
   };
-  doors.forEach(d => { d.onclick = () => { if (!busy) open(Number(d.dataset.lock)); }; });
-  count(); open(0);
 }
 async function route() {
   const h = location.hash.slice(1);
@@ -574,8 +582,15 @@ async function route() {
 }
 function idle() { clearTimeout(lock); lock = setTimeout(async () => { if (me) { await api('POST', '/api/logout').catch(() => {}); login(); toast('Locked after 10 minutes without activity'); } }, 600000); }
 ['click', 'keydown'].forEach(e => addEventListener(e, idle));
-// A new screen starts at the top. Redraws of the same screen keep the reader's place.
-addEventListener('hashchange', () => { scrollTo(0, 0); route().then(() => scrollTo(0, 0)); });
+// A new screen starts at the top and fades in. Redraws of the same screen keep the reader's place.
+addEventListener('hashchange', () => {
+  const screen = $('#app');
+  screen.classList.remove('enter');
+  // Starts the fade the moment the new screen replaces the old one, before it is painted.
+  const swap = new MutationObserver(() => { swap.disconnect(); screen.classList.add('enter'); });
+  swap.observe(screen, { childList: true });
+  route().then(() => { swap.disconnect(); scrollTo(0, 0); });
+});
 // Urgent reports for leads and managers. The check is passive, so it does not keep a session alive.
 async function watchAlerts() {
   let box = $('#alerts');
