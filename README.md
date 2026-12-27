@@ -17,6 +17,10 @@ Needs Node.js 22.13 or newer. No packages to install.
 
 Test password: `demo-pass-2026`. Synthetic data is created on first start (`seed.js`). Delete `data/` to reset.
 
+Signing in takes a password and then a 6-digit code. Demo mode fills the code in. Outside demo mode the first sign-in shows a setup key for an authenticator app. To reset someone's authenticator:
+
+    node -e "new (require('node:sqlite').DatabaseSync)('data/educrm.db').prepare('UPDATE users SET totp_enc=NULL, totp_on=0 WHERE username=?').run('amit')"
+
 ## Two pages, one server
 | Page | For | Access |
 |---|---|---|
@@ -58,6 +62,8 @@ Use any Node host that gives HTTPS (device keys need HTTPS outside localhost).
 Start command `npm run demo`; set `TRUST_PROXY=1` and `DATA_KEY=<long random text>`.
 
 ## Production mode
+Keep the key in a file outside the app folder, readable only by the server's account, and set `DATA_KEY_FILE=/path/to/key` in place of `DATA_KEY`.
+
     OFFICE_IPS=<office public IP> DATA_KEY=<secret> DEMO_PASSWORD=<strong password> node server.js
 Set `TRUST_PROXY=1` only behind one trusted reverse proxy. A new device shows its ID; approve the first admin device directly:
 

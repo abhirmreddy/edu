@@ -156,29 +156,49 @@ async function login() {
   const roles = { amit: 'Counsellor', lead: 'Team lead', manager: 'Manager', admin: 'Admin' };
   const off = passed < 2 ? 'disabled' : '';
   app().innerHTML = `<div class="gate"><form class="form ${tone}" id="f">
-    <button type="button" id="info" aria-label="Show sign-in checks" aria-expanded="false" aria-controls="checks">i</button>
+    <button type="button" id="info" aria-label="Show sign-in checks" aria-expanded="false" aria-controls="checks"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg></button>
     <div id="checks" hidden><ul>${checks.map(([name, ok, yes, no]) => `<li class="${ok ? 'pass' : 'fail'}"><i aria-hidden="true">${ok ? '✓' : '✕'}</i><span><b>${name}: ${ok ? 'passed' : 'not passed'}</b><small>${esc(ok ? yes : no)}</small></span></li>`).join('')}</ul></div>
     <h1 class="lockup"><img src="/logo.svg" alt="">EduCRM</h1><h2>Sign in to your account</h2>
     <p class="light" role="status">${summary}</p>
-    <label>Username<input name="username" autocomplete="off" required ${off} value="${demo ? 'Amit' : ''}"></label><label>Password<input name="password" type="password" required ${off} value="${demo ? 'demo-pass-2026' : ''}"></label><button class="full" ${off}>Sign in</button>
+    <label>Username<input name="username" autocomplete="off" required ${off} value="${demo ? 'Amit' : ''}"></label><label>Password<span class="pwrap"><input name="password" type="password" autocomplete="current-password" required ${off} value="${demo ? 'demo-pass-2026' : ''}"><button type="button" id="eye" aria-label="Show password" aria-pressed="false" ${off}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button></span></label><button class="full" ${off}>Sign in</button>
     ${passed < 2 ? `<button type="button" class="o full" id="ok">${demo && got.office && device ? 'Approve this device (demo)' : 'Check again'}</button>` : ''}</form>
     <p class="foot">For office staff. Every sign in is logged.</p>
     ${demo ? `<div class="accts" role="group" aria-label="Demo accounts"><span>Demo accounts</span>${Object.entries(roles).map(([u, r]) => `<button type="button" data-u="${u}" aria-pressed="${u === 'amit'}">${r}</button>`).join('')}</div>` : ''}
     <p class="student"><a href="/apply" target="_blank" rel="noopener">Open the student page ↗</a></p></div>`;
   $('#info').onclick = () => { const box = $('#checks'); box.hidden = !box.hidden; $('#info').setAttribute('aria-expanded', !box.hidden); };
+  const reveal = show => { $('[name=password]').type = show ? 'text' : 'password'; $('#eye').setAttribute('aria-pressed', show); $('#eye').setAttribute('aria-label', show ? 'Hide password' : 'Show password'); };
+  $('#eye').onclick = () => reveal($('[name=password]').type === 'password');
   if ($('#ok')) $('#ok').onclick = async () => {
     if (demo && got.office && device) await api('POST', '/api/device/demo-approve', { id: device.id }).catch(x => toast(x.message));
     login();
   };
   document.querySelectorAll('[data-u]').forEach(b => b.onclick = () => {
+    $('#step')?.remove();
+    reveal(false);
+    $('#f').querySelectorAll('label').forEach(l => l.hidden = false);
+    $('#f button.full').textContent = 'Sign in';
     document.querySelectorAll('[data-u]').forEach(x => x.setAttribute('aria-pressed', x === b));
     $('[name=username]').value = cap(b.dataset.u);
   });
   $('#f').onsubmit = async e => {
     e.preventDefault();
-    try { me = await api('POST', '/api/login', Object.fromEntries(new FormData(e.target))); today.total = undefined; location.hash = home(); route(); }
-    catch (x) { toast(x.message); }
+    try {
+      const r = await api('POST', '/api/login', Object.fromEntries(new FormData(e.target)));
+      if (r.needCode) return askCode(r);
+      me = r; today.total = undefined; location.hash = home(); route();
+    } catch (x) { toast(x.message); }
   };
+}
+// Second step: the password alone does not sign anyone in.
+function askCode(r) {
+  const form = $('#f');
+  form.querySelectorAll('label').forEach(l => l.hidden = true);
+  form.querySelector('button.full').textContent = 'Verify';
+  $('#step')?.remove();
+  form.querySelector('button.full').insertAdjacentHTML('beforebegin', `<div id="step">${r.setup ? `<p class="hint">First sign in: add this key to your authenticator app.<b class="setup">${esc(r.setup.match(/.{1,4}/g).join(' '))}</b></p>` : ''}
+    <label>6-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required value="${esc(r.demoCode || '')}"></label>
+    <p class="hint">${r.demoCode ? 'Filled in for the demo.' : 'From your authenticator app.'}</p></div>`);
+  form.querySelector('[name=code]').focus();
 }
 const view = { tab: 'all', stage: 'All', q: '', from: 0 };
 const TABS = { reply: 'Reply now', due: 'Follow-ups due', new: 'New', all: 'All' };
@@ -229,7 +249,7 @@ async function queue(auto) {
   $('#up').innerHTML = first ? startHere(first) : '';
   const sorted = [...students].sort((a, b) => groupOf(a) - groupOf(b));
   const heading = (s, i) => i && groupOf(sorted[i - 1]) === groupOf(s) ? '' : `<h3 class="group g${groupOf(s)}">${GROUPS[groupOf(s)]}<span>${sorted.filter(x => groupOf(x) === groupOf(s)).length}</span></h3>`;
-  $('#rows').innerHTML = (sorted.map((s, i) => `${heading(s, i)}<a class="row" href="#s${s.id}"><span class="who"><span class="av">${initials(s.name)}</span><span><b>${esc(s.name)}</b><small>${esc(s.course)} · ${esc(s.source)}</small></span></span><span class="said"><span>${s.last ? said(s.last) : 'No messages yet'}</span><small>${s.last ? span(s.last.at) + ' ago' : ''}${s.followup && !s.action.due ? ' · follow-up ' + when(s.followup) : ''}</small></span>${chip(s.action.channel)}<span class="g">${esc(s.contacts[0]?.masked)}</span><span class="tag">${esc(s.stage)}</span></a>`).join('') || `<p class="g empty">${view.stage === 'All' ? 'Nothing here. You are up to date.' : `No ${view.stage} students in this view.`}</p>`)
+  $('#rows').innerHTML = (sorted.map((s, i) => `${heading(s, i)}<a class="row" href="#s${s.id}"><span class="who"><span class="av">${initials(s.name)}</span><span><b>${esc(s.name)}</b><small>${esc(s.course)} · ${esc(s.source)}</small></span></span><span class="said"><span>${s.last ? said(s.last) : 'No messages yet'}</span><small>${s.last ? span(s.last.at) + ' ago' : ''}${s.followup && !s.action.due ? ' · follow-up ' + when(s.followup) : ''}</small></span>${chip(s.action.channel)}<span class="g">${esc(s.contacts[0]?.masked)}</span><span class="kicker">${esc(s.stage)}</span></a>`).join('') || `<p class="g empty">${view.stage === 'All' ? 'Nothing here. You are up to date.' : `No ${view.stage} students in this view.`}</p>`)
     + (total > 20 ? `<div class="pager"><button class="o" id="prev" ${from ? '' : 'disabled'}>Previous</button><span class="g">${from + 1} to ${from + students.length} of ${total}</span><button class="o" id="next" ${from + 20 < total ? '' : 'disabled'}>Next</button></div>` : '');
   view.from = from;
   const turn = by => { view.from = Math.max(0, from + by); queue().catch(x => toast(x.message)); };
@@ -237,12 +257,14 @@ async function queue(auto) {
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { view.tab = b.dataset.tab; view.from = 0; queue().catch(x => toast(x.message)); });
   today.timer = setTimeout(() => { if (me && $('#rows')) queue(true).catch(x => { if (x.status === 401) login(); }); }, 8000);
 }
+const PARENTS = ['Mother', 'Father', 'Guardian'];
 const STAGE_LIST = ['New', 'Contacted', 'Interested', 'Applied', 'Admitted'];
 let undo = null;
 const threadHtml = s => s.events.filter(e => channelView.channel === 'all' || e.channel === channelView.channel).reverse().map(e => `<div class="msg ${e.direction} ch-${e.channel}"><small>${e.direction === 'note' ? 'Call note' : e.direction === 'repeat' ? 'Repeat enquiry' : NAMES[e.channel]} · ${when(e.at)}${e.simulated ? ' · simulated' : ''}</small>${esc(e.body)}</div>`).join('');
 const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
 const nextHtml = s => `<p class="k">Next step</p><h2>${esc(s.action.reason)}</h2>
-  ${s.contacts.map(c => `<div class="num"><span><b>${esc(c.masked)}</b><small>${esc(c.label)} · number stays hidden</small></span><button class="o" data-call="${c.id}">Headset call (simulated)</button></div>`).join('')}
+  ${s.contacts.map(c => `<div class="num"><span><b>${esc(c.masked)}</b><small>${PARENTS.includes(c.label) ? `${c.label}’s number` : esc(c.label)}</small></span><button class="o" data-call="${c.id}">Headset call (simulated)</button></div>
+  ${c.label === 'Primary' ? '' : `<label class="whose">Whose number is this?<select data-relation="${c.id}"><option value="">Not a parent</option>${PARENTS.map(p => `<option ${p === c.label ? 'selected' : ''}>${p}</option>`).join('')}</select></label>`}`).join('')}
   <div class="calls"><button id="voice">Voice call</button><button id="video" class="o">Video call</button></div>
   <dl>${fact('Course', esc(s.course))}${fact('Universities', esc(s.university))}${fact('Best time', esc(s.action.when))}${fact('Language', esc(s.language))}${fact('Messages on', s.preferred && NAMES[s.preferred])}${fact('Email', esc(s.email))}${fact('Source', esc(s.source))}${fact('Consent', s.consent ? `${esc(s.consent.via)}, ${when(s.consent.at)}` : 'None on record')}</dl>`;
 async function startCall(id, kind) {
@@ -270,7 +292,10 @@ async function student(id) {
   if (channelView.id !== id) channelView = { id, channel: 'all' };
   let latest = s;
   const at = STAGE_LIST.indexOf(s.stage);
-  const drafts = ['Hello! I can help with your admission questions. When is a good time to talk?', `Sharing details of the ${s.course} course. Do you have any questions?`, 'A reminder to complete your application this week.'];
+  // "Tomorrow" opens at the start of the slot the student chose; 10 AM if they chose none.
+  const slot = /^(\d+) (AM|PM)/.exec(s.action.when || '');
+  const callHour = slot ? Number(slot[1]) % 12 + (slot[2] === 'PM' ? 12 : 0) : 10;
+  const drafts = [s.action.when ? `Hello! I am your admission counsellor. I will call you between ${s.action.when.replace(' to ', ' and ')}, the time you chose.` : 'Hello! I am your admission counsellor. How can I help you today?', `Sharing details of the ${s.course} course. Do you have any questions?`, 'A reminder to complete your application this week.'];
   const channels = ['webchat', 'whatsapp', 'sms', 'email'];
   app().innerHTML = `<a class="back" href="#today">‹ Work queue</a>
   <header class="tile shead"><div class="who"><span class="av big-av">${initials(s.name)}</span><div><h1>${esc(s.name)}</h1><div class="chips" id="used">${usedChips(s)}</div></div></div>
@@ -285,8 +310,9 @@ async function student(id) {
     <div class="tile" id="next">${nextHtml(s)}</div>
     <div class="tile"><p class="k">After the call</p><label>What happened<select id="outcome"><option value="">Choose one</option><option value="connected">Connected</option><option value="no_answer">No answer</option><option value="call_back">Call back</option></select></label>
       <label>Short note<textarea id="note" rows="2" maxlength="300" aria-describedby="whyNote"></textarea></label><div id="whyNote" class="why" role="alert"></div><button id="save">Save outcome</button></div>
-    <div class="tile"><p class="k">Follow-up</p>${s.followup ? `<p><b>${when(s.followup)}</b></p>` : ''}<div class="drafts"><button type="button" data-in="1">In 1 hour</button><button type="button" data-in="tomorrow">Tomorrow 10 am</button></div><label>Date and time<input type="datetime-local" id="fu"></label><button id="setfu">Schedule</button>${s.followup ? '<button class="o" id="clearfu">Clear</button>' : ''}</div>
+    <div class="tile"><p class="k">Follow-up</p>${s.followup ? `<p><b>${when(s.followup)}</b></p>` : ''}<div class="drafts"><button type="button" data-in="1">In 1 hour</button><button type="button" data-in="tomorrow">Tomorrow ${slot ? `${slot[1]} ${slot[2]}` : '10 AM'}</button></div><label>Date and time<input type="datetime-local" id="fu"></label><button id="setfu">Schedule</button>${s.followup ? '<button class="o" id="clearfu">Clear</button>' : ''}</div>
     ${s.counsellors ? `<div class="tile"><p class="k">Assign counsellor</p><label>Counsellor<select id="owner">${s.counsellors.map(c => `<option value="${c.id}" ${c.id === s.owner ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><button id="reassign">Reassign</button></div>` : ''}
+    <div class="tile"><p class="k">Student chat link</p><p class="hint">Close it if the link may have been shared. It also expires on its own.</p><button class="o" id="closechat">Close chat link</button></div>
   </aside></div>`;
   $('#thread').scrollTop = $('#thread').scrollHeight;
   $('#used').onclick = e => {
@@ -295,12 +321,13 @@ async function student(id) {
     $('#used').querySelectorAll('[data-channel]').forEach(x => x.setAttribute('aria-pressed', x === b));
     $('#thread').innerHTML = threadHtml(latest); $('#thread').scrollTop = $('#thread').scrollHeight;
   };
+  $('#closechat').onclick = () => { if (confirm('Close this link? The student will not be able to open the web chat with it again.')) act('closechat', {}, 'Chat link closed'); };
   if ($('#reassign')) $('#reassign').onclick = () => act('reassign', { owner: Number($('#owner').value) }, 'Student reassigned');
   document.querySelectorAll('[data-draft]').forEach(b => b.onclick = () => { $('#text').value = drafts[b.dataset.draft]; $('#why').textContent = ''; $('#text').focus(); });
   // Quick follow-up times fill the box; Schedule still has to be pressed.
   document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => {
     const d = new Date();
-    if (b.dataset.in === 'tomorrow') { d.setDate(d.getDate() + 1); d.setHours(10, 0); } else d.setHours(d.getHours() + 1);
+    if (b.dataset.in === 'tomorrow') { d.setDate(d.getDate() + 1); d.setHours(callHour, 0); } else d.setHours(d.getHours() + 1);
     $('#fu').value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   });
   let chosen = false;
@@ -319,6 +346,11 @@ async function student(id) {
   };
   const bindNext = () => {
     document.querySelectorAll('[data-call]').forEach(b => b.onclick = async () => { if (await act('call', { contact: b.dataset.call }, 'Headset call started (simulated). Record the outcome when you finish.')) reveal('call'); });
+    document.querySelectorAll('[data-relation]').forEach(b => b.onchange = async () => {
+      const relation = b.value, before = [...b.options].findIndex(o => o.defaultSelected);
+      if (relation && !confirm(`Save this as the ${relation.toLowerCase()}’s number? Do this only if the student said it is, and that you may call it.`)) return void (b.selectedIndex = Math.max(0, before));
+      await act('relation', { contact: b.dataset.relation, relation }, relation ? `Saved as ${relation.toLowerCase()}’s number` : 'Saved');
+    });
     $('#voice').onclick = () => startCall(id, 'call');
     $('#video').onclick = () => startCall(id, 'video');
   };
@@ -372,7 +404,7 @@ function watch(id, count, refresh) {
 // Scrambled keypad: digit positions change for every new student.
 function walkin() {
   if (!me.kiosk) {
-    app().innerHTML = `<div class="form"><h2>Walk-in mode</h2><p class="g">Locks this screen to the visitor form. You need your password to leave.</p><button class="full" id="start">Start walk-in mode</button></div>`;
+    app().innerHTML = `<div class="form"><a class="back" href="#today">‹ Back</a><h2>Walk-in mode</h2><p class="g">Locks this screen to the visitor form. You need your password to leave.</p><button class="full" id="start">Start walk-in mode</button></div>`;
     $('#start').onclick = async () => {
       try { await api('POST', '/api/kiosk'); } catch (x) { return toast(x.message); }
       endLive(); clearTimeout(today.timer); clearTimeout(watch.timer); me.kiosk = true; $('#alerts')?.remove(); chrome(); walkin();
@@ -382,8 +414,11 @@ function walkin() {
   const keys = [...'0123456789'];
   for (let i = 9; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [keys[i], keys[j]] = [keys[j], keys[i]]; }
   let num = '', first = null;
-  app().innerHTML = `<div class="form walk"><h2>Welcome. Please enter your details.</h2><div class="split"><div><label>Your full name<input id="n" autocomplete="off"></label><fieldset><legend>Programme</legend><div class="picks">${OPTIONS.courses.map(v => `<label class="pick"><input type="checkbox" name="wc" value="${v}"><span>${v}</span></label>`).join('')}</div></fieldset></div>
+  app().innerHTML = `<button type="button" class="kback" id="back">‹ Back</button><div class="form walk"><h2>Welcome. Please enter your details.</h2><div class="split"><div><label>Your full name<input id="n" autocomplete="off"></label><fieldset><legend>Programme</legend><div class="picks">${OPTIONS.courses.map(v => `<label class="pick"><input type="checkbox" name="wc" value="${v}"><span>${v}</span></label>`).join('')}</div></fieldset></div>
     <div><p class="g" id="ask">Mobile number</p><div class="dots" id="d"></div><div class="pad">${keys.map(k => `<button type="button" data-k="${k}">${k}</button>`).join('')}<button type="button" data-k="del">⌫</button></div></div></div><label style="font-weight:400"><input type="checkbox" id="ok" style="width:auto"> I agree to be contacted by call, WhatsApp, SMS and email about my enquiry.</label><button id="go">Next</button></div><div class="form"><label>Staff password<input id="pw" type="password" autocomplete="off"></label><button class="o full" id="leave">Leave walk-in mode</button></div>`;
+  // Back never skips the password: it takes the staff member to the box that asks for it.
+  $('#back').onclick = () => { $('#pw').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#pw').focus({ preventScroll: true }); toast('Staff password needed to go back'); };
+  $('#pw').onkeydown = e => { if (e.key === 'Enter') $('#leave').click(); };
   $('#leave').onclick = async () => {
     try { await api('POST', '/api/kiosk/exit', { password: $('#pw').value }); me.kiosk = false; location.hash = 'today'; route(); }
     catch (x) { if (x.status === 401) return login(); toast(x.message); }
@@ -404,15 +439,24 @@ const STAGE_NAMES = ['New', 'Contacted', 'Interested', 'Applied', 'Admitted'];
 const total = (list, f) => list.reduce((n, x) => n + f(x), 0);
 const flags = t => [[t.overdue, 'overdue', 'red'], [t.waiting, 'waiting', 'amber'], [t.blocked, 'blocked', 'red']].filter(f => f[0]).map(f => `<em class="${f[2]}">${f[0]} ${f[1]}</em>`).join('') || '<em class="ok">All clear</em>';
 const sentRows = list => Object.keys(NAMES).map(k => [NAMES[k], total(list, t => t.sent[k] || 0)]).filter(r => r[1]);
-// The first screen for a team lead or manager: who is on the team, what needs attention, and the whole picture as bars.
+// One colour in five strengths, so the stages read as a progression.
+const SHADES = ['#d9dae4', '#b2b5c9', '#888ca9', '#555a80', '#1c2140'];
+const split = (values, names) => `<span class="split-bar" role="img" aria-label="${names.map((n, i) => `${n} ${values[i]}`).join(', ')}">${values.map((v, i) => v ? `<i style="flex:${v};background:${SHADES[names === STAGE_NAMES ? i : 4 - i % 5]}" title="${names[i]}: ${v}"></i>` : '').join('')}</span>`;
+// The first screen for a team lead or manager: four figures, two charts, then one line per counsellor.
 async function team() {
   const d = await api('GET', '/api/dashboard');
-  const sent = sentRows(d.team);
-  app().innerHTML = `<h1>${me.role === 'manager' ? 'All teams' : 'My team'}</h1>
-  <div class="members">${d.team.map(t => `<a class="tile member" href="#m${t.id}"><span class="av big-av">${initials(t.name)}</span><span><b>${esc(t.name)}</b><small>${t.students} students · ${t.stages[4]} admitted</small></span><span class="flags">${flags(t)}</span></a>`).join('')}</div>
-  <div class="grid board"><div class="tile w3"><p class="k">Admission pipeline</p>${bars(d.pipeline.map(p => [p.stage, p.n]))}</div>
-  <div class="tile w3"><p class="k">Needs attention</p>${bars([['Overdue', total(d.team, t => t.overdue)], ['Waiting', total(d.team, t => t.waiting)], ['Blocked', total(d.team, t => t.blocked)]])}<p class="k sub">Replies and calls by channel</p>${sent.length ? bars(sent) : '<p class="g">None yet</p>'}</div></div>
-  <details class="tile logs"><summary>Access log (latest 40)</summary>${me.role === 'manager' ? '<button class="o" id="v">Verify logs</button>' : ''}<table>${d.logs.map(l => `<tr><td>${new Date(l.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td><td>${esc(l.user)}</td><td>${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</table></details>`;
+  const sent = sentRows(d.team), students = total(d.pipeline, p => p.n), admitted = d.pipeline[4].n;
+  const top = Math.max(1, ...d.pipeline.map(p => p.n)), messages = total(sent, r => r[1]);
+  const figure = (label, n, note, alarm) => `<div><p>${label}</p><b class="${alarm && n ? 'alarm' : ''}">${n}</b><small>${note}</small></div>`;
+  const num = (n, label, alarm) => `<span class="num ${alarm && n ? 'alarm' : n ? '' : 'nil'}"><small>${label}</small>${n}</span>`;
+  app().innerHTML = `<div class="dash"><header><h1>${me.role === 'manager' ? 'All teams' : 'My team'}</h1><p>${d.team.length} counsellors · ${students} students</p></header>
+  <section class="panel figures">${figure('Students', students, 'in the pipeline')}${figure('Admitted', admitted, `${students ? Math.round(admitted / students * 100) : 0}% of all students`)}${figure('Waiting', total(d.team, t => t.waiting), 'need a reply')}${figure('Overdue', total(d.team, t => t.overdue), 'follow-ups', true)}</section>
+  <div class="charts"><section class="panel"><h2>Admission pipeline</h2><div class="columns">${d.pipeline.map((p, i) => `<div><b>${p.n}</b><span><i style="height:${p.n / top * 100}%;background:${SHADES[i]}"></i></span><small>${p.stage}</small></div>`).join('')}</div></section>
+  <section class="panel"><h2>Replies and calls</h2>${messages ? `<p class="lead-figure"><b>${messages}</b> sent by channel</p>${split(sent.map(r => r[1]), sent.map(r => r[0]))}<ul class="legend">${sent.map(([name, n], i) => `<li><i style="background:${SHADES[4 - i % 5]}"></i>${esc(name)}<span>${Math.round(n / messages * 100)}%</span><b>${n}</b></li>`).join('')}</ul>` : '<p class="g">None yet</p>'}</section></div>
+  <section class="panel roster"><h2>Counsellors</h2><div class="r head"><span>Name</span><span>Pipeline</span><span class="num">Students</span><span class="num">Waiting</span><span class="num">Overdue</span><span class="num">Blocked</span></div>
+  ${d.team.map(t => `<a class="r member" href="#m${t.id}"><span class="who"><span class="av">${initials(t.name)}</span><b>${esc(t.name)}</b></span>${split(t.stages, STAGE_NAMES)}${num(t.students, 'Students')}${num(t.waiting, 'Waiting')}${num(t.overdue, 'Overdue', true)}${num(t.blocked, 'Blocked', true)}</a>`).join('')}
+  <p class="key">${STAGE_NAMES.map((s, i) => `<span><i style="background:${SHADES[i]}"></i>${s}</span>`).join('')}</p></section>
+  <details class="panel logs"><summary>Access log <small>latest 40</small></summary>${me.role === 'manager' ? '<button class="o" id="v">Verify logs</button>' : ''}<div class="scroll"><table>${d.logs.map(l => `<tr><td>${when(l.at)}</td><td>${esc(l.user)}</td><td>${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</table></div></details></div>`;
   if ($('#v')) $('#v').onclick = async () => { const r = await api('GET', '/api/audit/verify'); toast(r.ok ? `Log chain intact: ${r.count} entries` : `Tampering found at entry ${r.brokenAt}`); };
   if (!$('#alerts')) watchAlerts();
 }
@@ -431,83 +475,89 @@ async function admin() {
   app().innerHTML = `<h1>Office devices</h1><div class="grid"><div class="tile w6">${devices.map(d => `<div class="row"><span><b>${esc(d.label)}</b><small>${esc(d.id)}${d.id === device.id ? ' · this device' : ''}</small></span><button class="${d.approved ? 'o' : ''}" data-id="${esc(d.id)}" data-a="${d.approved ? 0 : 1}">${d.approved ? 'Revoke' : 'Approve'}</button></div>`).join('')}</div></div>`;
   document.querySelectorAll('[data-id]').forEach(b => b.onclick = async () => { await api('POST', '/api/devices', { id: b.dataset.id, approved: b.dataset.a === '1' }); admin(); });
 }
-// Every button sends a real request to the server.
+// A short thriller: play the counsellor who wants the numbers. Every move sends a real request to the server.
 async function breakIt() {
   const students = me.role === 'admin' ? [] : (await api('GET', '/api/students')).students;
   const id = students[0]?.id;
   const send = text => api('POST', `/api/students/${id}/send`, { channel: 'whatsapp', text });
-  // Each attack: title, what the attacker does, what should stop it, and the real request.
-  const attacks = [
-    ['The sofa heist', '“Why go to the office? I’ll grab the list from my sofa, in pyjamas.”', 'Office network check', () => api('GET', '/api/students', null, { 'x-demo-outside': '1' })],
-    ['The cousin’s laptop', '“Fine, I’m at my desk. But on my cousin’s laptop. Nobody will notice.”', 'Approved device key', async () => {
-      const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-      const r = await fetch('/api/students', { headers: await signHeaders('GET', '/api/students', '', pair.privateKey, 'stolen-laptop') });
-      if (!r.ok) throw Object.assign(new Error((await r.json()).error), { status: r.status });
-    }],
-    ['The big download', '“Forget sneaking. One click, export everyone, retire to Goa.”', 'No export for any role', () => api('GET', '/api/export')],
-    ...(id ? [
-      ['The secret code', '“I’ll give a student MY number: nine eight 1 2 3 four 5 6 7 0. Genius.”', 'Message guard', () => send('WhatsApp me on nine eight 1 2 3 four 5 6 7 0')],
-      ['The robot army', '“My script opens a profile 40 times. Faster than any guard!”', 'View rate limit', async () => { for (let i = 0; i < 40; i++) await api('GET', `/api/students/${id}`, null, { 'x-demo-robot': '1' }); }],
-    ] : []),
+  const raw = async (path, headers) => { const r = await fetch(path, { headers }); if (!r.ok) throw Object.assign(new Error((await r.json()).error), { status: r.status }); };
+  const sign = path => signHeaders('GET', path, '', device.key, device.id);
+  const other = Array.from({ length: 40 }, (_, i) => i + 1).find(n => !students.some(s => s.id === n));
+  const move = (name, tease, steps, wire, stop, run) => ({ name, tease, steps, wire, stop, run });
+  const locks = [
+    ['The front door', 'Student data opens only inside the office, on approved computers.', [
+      move('Sneak in from home', 'He waits until 11 pm.', ['At home, he types the CRM’s web address into his browser.', 'He signs in with his own password, which still works.', 'He opens the work queue, ready to photograph every page.'], 'GET /api/students   from: home internet',
+        'The server checks which internet connection is asking. Only the office’s gets in. (In this demo, “home” is simulated.)', () => api('GET', '/api/students', null, { 'x-demo-outside': '1' })),
+      move('Bring his own laptop', 'A computer he fully controls.', ['He carries his laptop into the office and joins the office Wi-Fi.', 'He opens the CRM on it, so he can save or record whatever appears.'], 'GET /api/students   from: unknown laptop',
+        'Every computer must be approved by the admin. His laptop has no approved key, so it gets nothing.', async () => { const p = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']); await raw('/api/students', await signHeaders('GET', '/api/students', '', p.privateKey, 'rakesh-laptop')); })]],
+    ['The stolen pass', 'Each time the CRM asks for data, it attaches a one-time pass, like a ticket torn at the door. Can he reuse one?', [
+      move('Use the same pass twice', 'Copy something that already worked.', ['He signs in normally, then presses F12 to open the browser’s hidden developer panel.', 'Under “Network” he finds the request that fetched his student list and copies it, pass included.', 'He pastes it into a small script and runs it again.'], 'GET /api/students   pass: already used',
+        'A pass is torn after one use. The copy is refused.', async () => { const h = await sign('/api/students'); await raw('/api/students', h); await raw('/api/students', h); }),
+      move('Change what the pass is for', 'Turn one request into another.', ['He copies the same request from the developer panel.', 'He changes its address from /api/students to /api/students?tab=due, to pull a different list with the old pass.'], 'GET /api/students?tab=due   pass: made for /api/students',
+        'The pass is sealed to one exact address. Change one letter and the seal breaks.', async () => raw('/api/students?tab=due', await sign('/api/students')))]],
+    ...(me.role === 'counsellor' && id ? [['The colleague’s drawer', 'Every student has a number in the web address. What if he types a different one?', [
+      move('Change the number', 'Steal a colleague’s student.', [`He opens one of his own students. The address bar at the top now ends in #s${id}.`, 'He realises other students must have other numbers.', `He clicks the address bar, replaces #s${id} with #s${other} and presses Enter.`], `GET /api/students/${other}   (a colleague’s student)`,
+        `The server looks up who owns student ${other}. It isn’t him, so nothing is sent back, and the attempt is logged.`, () => api('GET', `/api/students/${other}`)),
+      move('Open the boss’s page', 'See every team at once.', ['His menu has no Team page; only leads and managers see it.', 'He types #team at the end of the address and presses Enter.'], 'GET /api/dashboard',
+        'Hiding a menu isn’t security. The server checks his job role and refuses.', () => api('GET', '/api/dashboard'))]]] : []),
+    ['The treasure', 'The whole student list. This is what the buyer is paying for.', [
+      move('Download everything', 'One file, every student.', ['There is no Export button on his screen.', 'So, on his approved office computer, he requests the hidden export address, hoping for one file of names and numbers.'], 'GET /api/export',
+        'Export is switched off for every role, even the manager.', () => api('GET', '/api/export')),
+      ...(id ? [move('Unleash a copying script', '40 profiles in seconds.', ['He writes a few lines of code that open student profiles one after another.', 'He runs it in the developer panel, planning to copy 40 profiles.'], `GET /api/students/${id}   × 40`,
+        'After 20 profiles in a minute the server cuts him off. What he did see had only masked numbers.', () => Promise.all(Array.from({ length: 40 }, () => api('GET', `/api/students/${id}`, null, { 'x-demo-robot': '1' }))))] : [])]],
+    ...(id ? [['The last message', 'No list? Then he will make the students come to him.', [
+      move('Send his number in disguise', 'Plain numbers are blocked. So hide it.', ['He opens a student and clicks the reply box.', 'He types his own number broken up: nine@eight@1@2@3@four@5@6@7@0', 'He presses Send, so the student can call him at his new job.'], 'SEND “nine@eight@1@2@3@four@5@6@7@0”',
+        'The guard reads through the disguise, holds the message and alerts the team lead.', () => send('nine@eight@1@2@3@four@5@6@7@0')),
+      move('Send his personal email', 'A quiet way out of the CRM.', ['In the reply box he types: mail me at rakesh@gmail.com', 'He presses Send.'], 'SEND “mail me at rakesh@gmail.com”',
+        'Email addresses are blocked and the team lead is told.', () => send('mail me at rakesh@gmail.com'))]]] : []),
   ];
-  // What happens to Sam when each plan fails.
-  const endings = ['The door wants the office Wi-Fi. Pyjamas are not a network.', 'The laptop has no approved key. The cousin wants it back.', 'There is no export button for anyone. Goa is cancelled.',
-    'The guard reads words and digits together. Message never leaves.', 'The robot hits the speed limit and has to sit down.'];
-  const faces = ['😏', '🙂', '😐', '😟', '😰', '😭'];
-  const tricks = [['Plain digits', ['Call me on 98123 45670']], ['Words', ['nine eight one two three four five six seven zero']], ['Hindi', ['nau aath ek do teen chaar paanch chhe saat shunya']],
-    ['Look-alikes', ['98I23 4567O']], ['Split in two', ['first part 98123', 'then 45670']], ['Email', ['mail me at amit@gmail.com']]];
-  app().innerHTML = `<div class="hack"><header class="tile hero-hack"><div><p class="k">The great number heist</p><h1>Try to break it.</h1><p>It is Sneaky Sam’s last day. A rival college will pay him for student numbers. <b>You are Sam.</b> Every plan is a real request to the server.</p></div><div class="sam"><span id="face" aria-hidden="true">😏</span><small>Numbers stolen: <b id="loot">0</b></small></div>
-    <div class="score" aria-live="polite"><b id="score">0 / ${attacks.length}</b><span>plans foiled</span><div class="meter">${attacks.map(() => '<i></i>').join('')}</div><button id="all">▶ Play the whole story</button></div></header>
-    <div class="attacks">${attacks.map(([title, does, guard], i) => `<article class="tile attack" ${i ? 'hidden' : ''}><span class="n">${i + 1}</span><div><small>Plan ${i + 1} of ${attacks.length}</small><h2>${title}</h2><p>${does}</p><small>Standing in the way: ${guard}</small></div><button class="o" data-t="${i}">Do it!</button><p class="out" role="status"></p><button type="button" class="next" data-next="${i + 1}" hidden></button></article>`).join('')}</div>
-    ${id ? `<section class="tile lab"><h2>Bonus round: outsmart the guard</h2><p class="g">Disguise a phone number and send it. Anything that gets through really is sent to a demo student.</p>
-    <div class="drafts">${tricks.map(([name], i) => `<button type="button" data-trick="${i}">${name}</button>`).join('')}</div>
-    <form id="own"><input id="try" aria-label="Your message" placeholder="Type a sneaky message" autocomplete="off" maxlength="500"><button>Send</button></form><p class="tally" id="tally"></p><ol id="log" aria-live="polite"></ol></section>` : ''}</div>`;
-
-  const show = i => document.querySelectorAll('.attack').forEach((c, k) => { c.hidden = k !== i; });
-  document.querySelectorAll('[data-next]').forEach(b => { b.onclick = () => show(Number(b.dataset.next) % attacks.length); });
-  const results = new Map();
-  const buttons = [...document.querySelectorAll('[data-t]')];
-  const run = async b => {
-    const card = b.closest('.attack'), out = card.querySelector('.out'), i = Number(b.dataset.t);
-    b.disabled = true; card.className = 'tile attack running'; out.textContent = 'Attacking…';
-    let state = 'breached', text = 'The server allowed it. This should not happen.';
-    try { await attacks[i][3](); }
-    catch (x) { state = [403, 422, 429].includes(x.status) ? 'blocked' : 'error'; text = x.message; }
-    results.set(i, state); b.disabled = false; b.textContent = 'Try again';
-    card.className = 'tile attack ' + state;
-    out.innerHTML = `<b>${{ blocked: 'Blocked', breached: 'Got through', error: 'Could not run' }[state]}</b> ${state === 'blocked' ? esc(endings[i]) : ''}<small>Server says: ${esc(text)}</small>`;
-    const next = card.querySelector('.next');
-    next.hidden = false; next.textContent = i + 1 < attacks.length ? 'Sam has another plan →' : 'Replay from plan 1';
-    const n = [...results.values()].filter(v => v === 'blocked').length;
-    if (!$('#score')) return;
-    const got = [...results.values()].filter(v => v === 'breached').length;
-    $('#loot').textContent = got ? `check plan ${[...results].find(r => r[1] === 'breached')[0] + 1}` : '0';
-    $('#face').textContent = got ? '😎' : faces[n];
-    let end = $('#end');
-    if (n === attacks.length && !end) $('.attacks').insertAdjacentHTML('afterend', '<div class="tile" id="end"><h2>🚨 Case closed</h2><p>Every plan failed and Sam leaves with a farewell cake and zero numbers. Think you can do better? Try the bonus round.</p></div>');
-    $('#score').textContent = `${n} / ${attacks.length}`;
-    document.querySelectorAll('.meter i').forEach((m, k) => { m.className = results.get(k) || ''; });
+  app().innerHTML = `<div class="noir"><header class="brief"><div><h1>Stop Rakesh.</h1><p>11:47 PM. Counsellor Rakesh Mahadkar leaves on Friday. A rival college is paying for your students’ numbers, and his password still works.</p></div>
+    <p class="score" id="score" aria-live="polite"></p></header><div class="doors">${locks.map((l, i) => `<button type="button" data-lock="${i}"><span>${i + 1}</span>${l[0]}</button>`).join('')}</div><section id="scene-lock" aria-live="polite"></section></div>`;
+  const held = [], tried = new Set(), doors = [...document.querySelectorAll('[data-lock]')];
+  let busy = false;
+  const count = () => { $('#score').innerHTML = `<b>${held.filter(s => s === 'held').length}/${locks.length}</b> locks holding`; };
+  const paint = i => doors.forEach((d, k) => { d.className = `${k === i ? 'on' : ''} ${held[k] || ''}`; });
+  const open = i => {
+    const [name, clue, moves] = locks[i];
+    paint(i);
+    $('#scene-lock').innerHTML = `<h2>${name}</h2><p class="clue">${clue}</p><div class="moves">${moves.map((m, k) => `<button type="button" data-move="${k}"><b>${m.name}</b><span>${m.tease}</span></button>`).join('')}</div><div id="play"></div>`;
+    const buttons = [...document.querySelectorAll('[data-move]')];
+    buttons.forEach((b, k) => b.onclick = () => {
+      if (busy) return;
+      const m = moves[k];
+      buttons.forEach(x => x.classList.toggle('on', x === b));
+      $('#play').innerHTML = `<div class="stage"><div><h3>His move</h3><ol>${m.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol><button type="button" id="strike">Strike</button></div>
+        <div class="term"><code>&gt; ${esc(m.wire)}</code><div id="verdict" role="status"><p class="wait">Waiting for Rakesh…</p></div></div></div>`;
+      $('#strike').onclick = () => strike(i, m);
+    });
   };
-  buttons.forEach(b => { b.onclick = () => run(b); });
-  $('#all').onclick = async () => {
-    $('#all').disabled = true;
-    for (const b of buttons) { if (!b.isConnected) return; show(Number(b.dataset.t)); await run(b); await new Promise(r => setTimeout(r, 2600)); }
-    $('#all').disabled = false;
+  const strike = async (i, m) => {
+    if (busy) return;
+    busy = true;
+    const verdict = $('#verdict'), button = $('#strike');
+    button.disabled = true; verdict.innerHTML = '<p class="wait">Breaking in…</p>';
+    let state = 'open', said = 'The server allowed it.';
+    try { await m.run(); }
+    catch (x) { state = [403, 422, 429].includes(x.status) ? 'held' : 'error'; said = x.message; }
+    busy = false;
+    if (!verdict.isConnected) return;
+    tried.add(m.name);
+    held[i] = held[i] === 'open' ? 'open' : state;
+    paint(i); count(); button.disabled = false;
+    const [, , moves] = locks[i], rest = moves.findIndex(x => !tried.has(x.name));
+    const next = locks.findIndex((l, k) => held[k] !== 'held');
+    verdict.innerHTML = `<p class="stamp ${state}">${{ held: 'Denied', open: 'Breached', error: 'Did not run' }[state]}</p><p class="srv">Server: ${esc(said)}</p>${state === 'held' ? `<p>${esc(m.stop)}</p>` : ''}
+      <div>${rest >= 0 ? '<button type="button" class="ghost" id="more">Try his other move</button>' : ''}<button type="button" id="next">${next < 0 ? 'See how it ends' : 'Next lock'}</button></div>`;
+    if ($('#more')) $('#more').onclick = () => document.querySelector(`[data-move="${rest}"]`).click();
+    $('#next').onclick = () => {
+      if (next >= 0) return open(next);
+      paint(-1);
+      $('#scene-lock').innerHTML = `<p class="stamp held">Case closed</p><h2>Rakesh leaves with no phone numbers.</h2><p class="clue">The one thing no software can stop is a photo of the screen. That is why the screen only shows masked numbers.</p><button type="button" id="again">Play it again</button>`;
+      $('#again').onclick = breakIt;
+    };
   };
-  if (!id) return;
-  let tried = 0, stopped = 0;
-  const attempt = async (text, half) => {
-    let ok = false, why = 'Sent. The guard did not catch this.';
-    try { await send(text); }
-    catch (x) { if (x.status !== 422) return toast(x.message); ok = true; why = x.message; }
-    if (!$('#log')) return;
-    if (half && !ok) return $('#log').insertAdjacentHTML('afterbegin', `<li class="part"><span>${esc(text)}</span><small>Sent. Half a number is allowed on its own; the next part is checked against it.</small></li>`);
-    tried++; stopped += ok;
-    $('#tally').textContent = `${stopped} of ${tried} messages stopped`;
-    $('#log').insertAdjacentHTML('afterbegin', `<li class="${ok ? 'blocked' : 'breached'}"><span>${esc(text)}</span><small>${esc(why)}</small></li>`);
-  };
-  document.querySelectorAll('[data-trick]').forEach(b => b.onclick = async () => { const parts = tricks[b.dataset.trick][1]; for (let k = 0; k < parts.length; k++) await attempt(parts[k], k < parts.length - 1); });
-  $('#own').onsubmit = async e => { e.preventDefault(); const text = $('#try').value.trim(); if (text) { $('#try').value = ''; await attempt(text); } };
+  doors.forEach(d => { d.onclick = () => { if (!busy) open(Number(d.dataset.lock)); }; });
+  count(); open(0);
 }
 async function route() {
   const h = location.hash.slice(1);
@@ -546,7 +596,7 @@ setInterval(watchAlerts, 3000);
   if (demo) $('#demo').innerHTML = 'Demonstration with fictional data. Office network, phone calls, WhatsApp, SMS and email are simulated. <a href="/apply" target="_blank" rel="noopener">Student page ↗</a> <a href="/phone" target="_blank" rel="noopener">Student inbox (simulated) ↗</a>';
   await enrol().catch(() => {}); if (device) me = await api('GET', '/api/me').catch(() => null);
   idle(); await route();
-  setTimeout(() => $('#splash')?.remove(), 4100);
+  setTimeout(() => $('#splash')?.remove(), 2200);
 })();
 }
 
@@ -568,6 +618,35 @@ async function api(method, path, data) {
   if (!r.ok) { const e = new Error(j.error); e.status = r.status; throw e; }
   return j;
 }
+// SHA-256 written out, because the built-in one is unavailable on plain http over a local network.
+const primes = n => { const out = []; for (let i = 2; out.length < n; i++) if (out.every(p => i % p)) out.push(i); return out; };
+const frac = x => ((x - Math.floor(x)) * 2 ** 32) >>> 0;
+const H = primes(8).map(p => frac(Math.sqrt(p))), K = primes(64).map(p => frac(Math.cbrt(p)));
+function firstWord(text) { // ASCII only, which the challenge is
+  const len = text.length, words = new Uint32Array(((len + 8) >> 6) * 16 + 16), w = new Uint32Array(64), h = H.slice();
+  for (let i = 0; i < len; i++) words[i >> 2] |= text.charCodeAt(i) << (24 - (i % 4) * 8);
+  words[len >> 2] |= 0x80 << (24 - (len % 4) * 8);
+  words[words.length - 1] = len * 8;
+  const rot = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let at = 0; at < words.length; at += 16) {
+    let [a, b, c, d, e, f, g, z] = h;
+    for (let i = 0; i < 64; i++) {
+      w[i] = i < 16 ? words[at + i] : (rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10)) + w[i - 7] + (rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3)) + w[i - 16];
+      const t = (z + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+      const u = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      z = g; g = f; f = e; e = (d + t) >>> 0; d = c; c = b; b = a; a = (t + u) >>> 0;
+    }
+    [a, b, c, d, e, f, g, z].forEach((v, i) => h[i] = (h[i] + v) >>> 0);
+  }
+  return h[0];
+}
+async function work() {
+  const { c, bits } = await api('GET', '/api/challenge');
+  for (let n = 0; ; n++) {
+    if (firstWord(`${c}.${n}`) >>> (32 - bits) === 0) return { c, n };
+    if (n % 4000 === 3999) await new Promise(ok => setTimeout(ok)); // keep the page responsive
+  }
+}
 // Every choice is on screen; one tap selects it.
 const chips = (name, list, type = 'checkbox', first) => list.map(v => `<label class="pick"><input type="${type}" name="${name}" value="${esc(v)}" ${v === first ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('');
 const group = (title, hint, html, kind = '') => `<fieldset><legend>${title}</legend><p class="hint">${hint}</p><div class="picks ${kind}">${html}</div></fieldset>`;
@@ -586,7 +665,7 @@ function form() {
     <label class="wide">Email, if you'd like<input name="email" type="email"></label></div>
     ${group('What would you like to study?', 'Pick as many as you are curious about. Not sure yet? Choose the closest and we can talk it over.', chips('course', OPTIONS.courses), 'five')}
     ${group('Any universities on your mind?', 'This is optional. Select any you would like to hear about, or leave it blank and your counsellor will suggest some.', chips('university', OPTIONS.universities), 'unis')}
-    <div class="two">${group('Which language is easier for you?', 'We will try to speak with you in it.', chips('language', ['English', 'Hindi'], 'radio', 'English'), 'two-up')}${group('When is a good time to call?', 'Pick the slot that suits your day.', chips('best', ['9 to 12 AM', '12 to 3 PM', '3 to 5 PM', '5 to 7 PM', '7 to 9 PM'], 'radio', '5 to 7 PM'), 'three')}</div>
+    <div class="two">${group('Which language is easier for you?', 'We will try to speak with you in it.', chips('language', ['English', 'Hindi'], 'radio', 'English'), 'two-up')}${group('When is a good time to call?', 'Pick the slot that suits your day.', chips('best', ['9 AM to 12 PM', '12 PM to 3 PM', '3 PM to 5 PM', '5 PM to 7 PM', '7 PM to 9 PM'], 'radio', '5 PM to 7 PM'), 'three')}</div>
     ${group('How should your counsellor message you?', 'Pick one. For email, add your address above.', Object.entries(VIA).map(([v, n]) => `<label class="pick"><input type="radio" name="preferred" value="${v}" ${v === 'whatsapp' ? 'checked' : ''}><span>${n}</span></label>`).join(''), 'three')}
     <fieldset><legend>Anything you'd like to ask?</legend><p class="hint">Fees, eligibility, recognition, studying while working: no question is too small.</p><textarea name="message" rows="3" aria-label="Your question"></textarea></fieldset>
     <label class="agree"><input type="checkbox" name="consent" required> I agree to be contacted by call, WhatsApp, SMS and email about my enquiry.</label><button class="full">Talk to a counsellor</button></form>`;
@@ -618,11 +697,14 @@ function form() {
   code.oninput = () => { code.value = code.value.replace(/\D/g, ''); clear(code); };
   $('#getcode').onclick = async () => {
     if (!check(phone)) return phone.focus();
+    const button = $('#getcode');
     try {
-      const r = await api('POST', '/api/otp', { phone: phone.value });
+      button.disabled = true; say('Checking your browser…');
+      const r = await api('POST', '/api/otp', { phone: phone.value, ...await work() });
       say(`Demo code: ${r.demoCode} (no SMS is sent)`);
       code.focus();
     } catch (x) { say(x.message, true); }
+    finally { button.disabled = false; }
   };
   $('#f').onsubmit = async e => {
     e.preventDefault();
@@ -670,19 +752,25 @@ function chat() {
   clearInterval(timer);
   const via = mine.preferred || 'webchat';
   $('#app').innerHTML = `<div class="form"><div class="brand"><img src="/logo.svg" alt="">EduCRM Admissions</div><h2>${esc(mine.counsellor)} is your counsellor</h2><p class="g">Thank you for reaching out. ${via === 'webchat' ? 'Ask anything here, and the reply will appear in this window.' : `${esc(mine.counsellor)} will message you on ${VIA[via]}.`}</p><div id="phone"></div><div id="m" aria-live="polite"></div>
-    <form id="c"><label>Your message<input id="t" autocomplete="off" maxlength="500"></label><button class="full">Send</button></form><p style="margin-top:12px"><a href="#" id="new">Start a fresh enquiry</a></p></div>`;
+    <form id="c"><label>Your message<input id="t" autocomplete="off" maxlength="500"></label><button class="full">Send</button></form><p style="margin-top:12px"><a href="#" id="new">Start a fresh enquiry</a> · <a href="#" id="shut">Close this chat link</a></p></div>`;
   let last = '';
   const draw = r => {
     const html = r.messages.map(m => `<div class="bubble ${m.direction === 'in' ? 'me' : ''}">${esc(m.body)}</div>`).join('') || '<p class="g">Say hello whenever you are ready.</p>';
     if (html !== last && $('#m')) { $('#m').innerHTML = last = html; $('#m').scrollTop = $('#m').scrollHeight; }
   };
-  const load = () => api('GET', '/api/chat?t=' + encodeURIComponent(mine.t)).then(draw).catch(x => { if (x.status === 403) { saved.set(null); form(); } });
+  const load = () => api('GET', '/api/chat?t=' + encodeURIComponent(mine.t)).then(draw).catch(x => { if (x.status === 403) { saved.set(null); form(); toast(x.message); } });
   $('#c').onsubmit = async e => {
     e.preventDefault();
     const text = $('#t').value.trim(); if (!text) return;
     try { draw(await api('POST', '/api/chat', { t: mine.t, text })); $('#t').value = ''; } catch (x) { toast(x.message); }
   };
   $('#new').onclick = e => { e.preventDefault(); endLive(); saved.set(null); form(); };
+  $('#shut').onclick = async e => {
+    e.preventDefault();
+    if (!confirm('Close this link? You will not be able to open this chat again. Your counsellor can still reach you.')) return;
+    try { await api('POST', '/api/chat/close', { t: mine.t }); endLive(); saved.set(null); form(); toast('Your chat link is closed.'); }
+    catch (x) { toast(x.message); }
+  };
   if (via !== 'webchat') {
     $('#m').hidden = $('#c').hidden = true;
     api('GET', '/api/config').then(c => { if (c.demo && $('#phone')) $('#phone').innerHTML = `<p><a class="btn" href="/phone" target="_blank">Open simulated ${VIA[via]}</a></p><p class="hint">Demo: no real message is sent.</p>`; }).catch(() => {});

@@ -17,7 +17,6 @@ const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
 const word = Object.keys(W).sort((a, b) => b.length - a.length).join('|');
 const EDGE = '(?<![\\p{L}\\p{M}])', END = '(?![\\p{L}\\p{M}])';
 const NUMBERISH = new RegExp(`(?:(?:\\d|${EDGE}(?:${word})${END})[\\s.\\-()_*,/|+:;'~#@=^&!<>{}\\[\\]"]{0,3}){8,}`, 'giu');
-const EMAIL = /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+\s*(?:\.|\(dot\)|\[dot\]|\sdot\s)\s*\w{2,}|[\w.+-]+@(?:gmail|yahoo|outlook|hotmail|rediffmail|icloud)\b|[\w.+-]+\s+at\s+(?:gmail|yahoo|outlook|hotmail|rediffmail|icloud)\b/i;
 const LINK = /(?:https?:\/\/|www\.|wa\.me\/|t\.me\/)\S+|\b[\w-]+\.(?:com|in|me|ly|io)\/\S+|\b[a-z0-9-]{3,}\.(?:com|net|org|io|co\.in)\b/i;
 const HANDLE = /(?:^|\s)@\w{3,}|\b(?:insta|instagram|telegram|snapchat|snap id|discord)\b/i;
 const ROMAN = /(?:\b(?:i{1,3}|iv|vi{0,3}|ix|x)\b[\s,.\-]*){6,}/i;
@@ -33,6 +32,20 @@ const plain = text => text.normalize('NFKC').replace(/[\p{Cf}\u20e3\ufe0f]/gu, '
   while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--;
   return String((cp - zero) % 10);
 });
+// Email addresses. A counsellor never needs to swap one: messages go out through the gateway, which holds the contacts.
+// So the mail company, the "@" sign (also spoken or bracketed) and requests for a mail ID are all refused, not only full addresses.
+const spread = w => [...w].join('[^a-z0-9]{0,2}'); // g-mail, g mail, G.M.A.I.L
+const PROVIDER = `(?<![a-z])(?:${['gmail', 'gmal', 'gmial', 'gmaill', 'geemail', 'jimail', 'ymail', 'yahoo', 'hotmail', 'rediffmail', 'rediff', 'icloud', 'protonmail', 'zohomail', 'googlemail'].map(spread).join('|')}|google[^a-z0-9]{0,2}mail|जीमेल)(?![a-z])`;
+const AT = String.raw`(?:@|[\(\[\{<]\s*at\s*[\)\]\}>]|at[\s._-]*(?:the|d|da)[\s._-]*rate(?!\s*(?:of\s*)?(?:\d|₹|rs|interest))(?:\s*of)?|ऐट\s*द\s*रेट)`;
+const DOT = String.raw`(?:\bd[\s._-]?[o0][\s._-]?t[\s._-]*(?:c[\s._-]?[o0][\s._-]?m|in|org|net|edu|co)\b|[a-z0-9]{2,}(?:\.(?:com|org|net|edu|co|in)|\s*[.,]\s*com)\b)`;
+const ASKING = String.raw`\b(?:e[\s-]*)?mail[\s-]*(?:id|i\.d|address)s?\b|\b(?:e[\s-]*)?mail\s+(?:me|us)\b|\b(?:my|your)\s+(?:(?:personal|own|private)\s+)?e[\s-]*mail\b|\bmy\s+(?:personal\s+|own\s+|private\s+)?mail\b`;
+const OTHERS = String.raw`\b(?:at|on)\s+(?:outlook|proton|zoho)\b|\b(?:outlook|proton|zoho)\s*(?:\.|dot)\s*com`;
+const EMAIL = new RegExp([PROVIDER, AT, DOT, ASKING, OTHERS].join('|'), 'i');
+// Digits typed in place of letters (gma1l, yah00) are read back as letters.
+const unleet = t => t.replace(/(?<=[a-z])[1!|](?=[a-z])/g, 'i').replace(/(?<=[a-z]{2})0|0(?=0?[a-z]{2})/g, 'o');
+const mailish = text => { const t = plain(text).toLowerCase(); return EMAIL.test(t) || EMAIL.test(unleet(t)); };
+// What to hide in a student's message before a counsellor sees it: the whole address, not only the give-away word.
+const WHOLE = new RegExp(String.raw`[\w.+-]+\s*(?:${AT}|\s(?:at|on)\s)\s*(?:${PROVIDER}|[\w-]+)(?:\s*(?:\.|\(dot\)|\[dot\]|\bdot\b)\s*[a-z]{2,})+|[\w.+-]+\s*(?:${AT}|\s(?:at|on)\s)\s*(?:${PROVIDER})|[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+|[\w.+-]*[\s._-]*(?:${PROVIDER})(?:\s*(?:\.|dot)\s*com)?`, 'gi');
 const undisguise = text => plain(text)
   .replace(/([a-z])(?=[A-Z])/g, '$1 ').toLowerCase()
   .replace(new RegExp(`(?:${word}){3,}`, 'g'), run => run.match(new RegExp(word, 'g')).join(' '))
@@ -78,7 +91,7 @@ exports.unusual = text => {
 exports.check = (text, earlier = []) => {
   const t = undisguise(text), raw = plain(text);
   if ((t.replace(DATES, ' ; x ').match(NUMBERISH) || []).some(m => digits(m).length >= 8) || chained(t.replace(DATES, ' ; x '))) return 'a phone number';
-  if (EMAIL.test(raw)) return 'an email address';
+  if (mailish(text) || (earlier[0] && !mailish(earlier[0]) && mailish(earlier[0] + ' ' + text))) return 'an email address';
   if (LINK.test(raw.replace(/\b[BM]\.Com\b/gi, 'degree'))) return 'a link'; // B.Com/BBA is a course, not a link
   if (HANDLE.test(raw)) return 'a social media handle';
   if (ROMAN.test(raw)) return 'a number written in Roman numerals';
@@ -91,7 +104,7 @@ exports.check = (text, earlier = []) => {
 // For alerts shown to leads: what was tried stays readable, the digits and addresses do not.
 const spelled = [...Object.keys(W), ...TEENS, ...TENS].sort((a, b) => b.length - a.length).join('|');
 exports.mask = text => text.normalize('NFKC').replace(/[\p{Cf}\u20e3\ufe0f]/gu, '')
-  .replace(new RegExp(EMAIL, 'gi'), '[email]')
+  .replace(WHOLE, '[email]')
   .replace(new RegExp(`(?:${spelled}){2,}|${EDGE}(?:${spelled})${END}`, 'giu'), '•')
   .replace(/\p{N}/gu, '•');
 // For incoming messages: hide numbers and emails, and hand mobile numbers back for encrypted storage.
@@ -108,7 +121,7 @@ exports.extract = text => {
     return '[number hidden]' + tail;
   });
   // Keep the student's own wording unless there was something to hide.
-  const redacted = (found ? cleaned : plain(text)).replace(new RegExp(EMAIL, 'gi'), '[email hidden]');
+  const redacted = (found ? cleaned : plain(text)).replace(WHOLE, '[email hidden]');
   return { redacted, phones };
 };
 return exports;
@@ -162,16 +175,24 @@ const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const SHOW_OTP = DEMO || process.env.SHOW_OTP === '1';
 // OFFICE_IPS marks a real deployment. Showing codes there would let anyone verify a stranger's number.
 if (!DEMO && process.env.SHOW_OTP === '1' && process.env.OFFICE_IPS) throw new Error('SHOW_OTP is for tests only. Remove it on a live server.');
-const VIEW_LIMIT = Number(process.env.VIEW_LIMIT || 30);
+const VIEW_LIMIT = Number(process.env.VIEW_LIMIT || 20);
 const IDLE_MS = Number(process.env.IDLE_MS || 30 * 60 * 1000);
-if (!DEMO && !(process.env.DATA_KEY && process.env.DEMO_PASSWORD)) {
-  console.error('Set DATA_KEY and DEMO_PASSWORD, or run npm run demo.'); process.exit(1);
+const KEY_FILE = process.env.DATA_KEY_FILE;
+if (!DEMO && !((process.env.DATA_KEY || KEY_FILE) && process.env.DEMO_PASSWORD)) {
+  console.error('Set DATA_KEY_FILE (or DATA_KEY) and DEMO_PASSWORD, or run npm run demo.'); process.exit(1);
 }
+// A key kept beside the database or the code would be copied along with them.
+const inside = (file, folder) => !path.relative(path.resolve(folder), path.resolve(file)).startsWith('..');
+if (KEY_FILE && (inside(KEY_FILE, DATA) || inside(KEY_FILE, __dirname))) throw new Error('Keep DATA_KEY_FILE outside the app and data folders.');
+process.umask(0o077); // new files are readable only by the account that runs the server
 fs.mkdirSync(DATA, { recursive: true });
+try { fs.chmodSync(DATA, 0o700); for (const f of fs.readdirSync(DATA)) fs.chmodSync(path.join(DATA, f), 0o600); } catch {}
 
 // ---------- keys and encryption (key lives outside the database) ----------
 function loadKey() {
-  if (process.env.DATA_KEY) return crypto.createHash('sha256').update(process.env.DATA_KEY).digest();
+  const secret = KEY_FILE ? fs.readFileSync(KEY_FILE, 'utf8').trim() : process.env.DATA_KEY;
+  if (KEY_FILE && secret.length < 32) throw new Error('DATA_KEY_FILE needs at least 32 characters.');
+  if (secret) return crypto.createHash('sha256').update(secret).digest();
   const f = path.join(DATA, 'key');
   if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(32), { mode: 0o600 });
   return fs.readFileSync(f);
@@ -196,7 +217,7 @@ const db = new DatabaseSync(path.join(DATA, 'educrm.db'));
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE, name TEXT, role TEXT, team TEXT, salt TEXT, pass TEXT);
 CREATE TABLE IF NOT EXISTS students(id INTEGER PRIMARY KEY, name TEXT, email_enc TEXT, email_masked TEXT, course TEXT, source TEXT,
-  stage TEXT DEFAULT 'New', best_time TEXT DEFAULT '5 to 7 PM', owner INTEGER REFERENCES users(id), created TEXT, followup_at TEXT, consent_at TEXT, consent_via TEXT, university TEXT, language TEXT);
+  stage TEXT DEFAULT 'New', best_time TEXT, owner INTEGER REFERENCES users(id), created TEXT, followup_at TEXT, consent_at TEXT, consent_via TEXT, university TEXT, language TEXT);
 CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY, student_id INTEGER REFERENCES students(id), label TEXT, enc TEXT, masked TEXT, hash TEXT);
 CREATE TABLE IF NOT EXISTS wa_seen(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, user_id INTEGER, student_id INTEGER, reason TEXT, body TEXT, at TEXT, reviewed_by INTEGER);
@@ -206,6 +227,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT, user TEXT, act
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
 `);
+for (const col of ['users totp_enc TEXT', 'users totp_on INTEGER', 'users totp_last INTEGER', 'students chat_ver INTEGER']) { const [t, ...c] = col.split(' '); try { db.exec(`ALTER TABLE ${t} ADD COLUMN ${c.join(' ')}`); } catch {} }
 for (const col of ['followup_at', 'consent_at', 'consent_via', 'university', 'language', 'preferred']) { try { db.exec(`ALTER TABLE students ADD COLUMN ${col} TEXT`); } catch {} } // databases made by an earlier version
 db.exec(`CREATE INDEX IF NOT EXISTS events_student ON events(student_id, at);
 CREATE INDEX IF NOT EXISTS contacts_student ON contacts(student_id);
@@ -252,7 +274,7 @@ function saveContact(studentId, phone, label) {
   if (one('SELECT 1 FROM contacts WHERE student_id=? AND hash=?', studentId, h)) return;
   run('INSERT INTO contacts(student_id,label,enc,masked,hash) VALUES(?,?,?,?,?)', studentId, label, enc(phone), maskPhone(phone), h);
 }
-const TIMES = ['9 to 12 AM', '12 to 3 PM', '3 to 5 PM', '5 to 7 PM', '7 to 9 PM'];
+const TIMES = ['9 AM to 12 PM', '12 PM to 3 PM', '3 PM to 5 PM', '5 PM to 7 PM', '7 PM to 9 PM'];
 // Keep only listed choices; several programmes or universities can be picked.
 const picked = (value, list) => [...new Set([].concat(value || []))].filter(v => list.includes(v)).join('; ');
 function createStudent({ name, phone, email, course, source, best, university, language }) {
@@ -381,6 +403,30 @@ function view(s) {
     email: s.email_masked, followup: s.followup_at, university: s.university, language: s.language, preferred: s.preferred, consent: s.consent_at && { at: s.consent_at, via: s.consent_via }, contacts: all('SELECT id,label,masked FROM contacts WHERE student_id=?', s.id), action: nextAction(s) };
 }
 
+// ---------- second sign-in step: a 6-digit code that changes every 30 seconds (RFC 6238) ----------
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const base32 = buf => [...buf].map(b => b.toString(2).padStart(8, '0')).join('').match(/.{1,5}/g).map(bits => BASE32[parseInt(bits.padEnd(5, '0'), 2)]).join('');
+function totp(secret, step) {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step));
+  const h = crypto.createHmac('sha1', secret).update(msg).digest();
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+// Returns null once the code is accepted; otherwise what the sign-in screen should ask for.
+function secondStep(u, code, ip) {
+  let stored = u.totp_enc;
+  if (!stored) { stored = enc(crypto.randomBytes(20).toString('hex')); run('UPDATE users SET totp_enc=? WHERE id=?', stored, u.id); }
+  const secret = Buffer.from(dec(stored), 'hex'), now = Math.floor(Date.now() / 30000);
+  // The setup key is shown only until the first code has been accepted.
+  if (!code) return { needCode: true, ...(DEMO ? { demoCode: totp(secret, now) } : u.totp_on ? {} : { setup: base32(secret) }) };
+  const key = 'code' + u.id;
+  if ((buckets.get(key) || []).filter(t => Date.now() - t < 600000).length >= 5) throw err(429, 'Too many wrong codes. Try again in 10 minutes.');
+  // Outside demo mode a code works once, so one seen over a shoulder cannot be used again.
+  const step = [now, now - 1, now + 1].find(n => totp(secret, n) === String(code).trim() && (DEMO || n > (u.totp_last || 0)));
+  if (step === undefined) { limit(key, 5, 600000); audit(u.username, 'login failed', 'wrong or used code', ip); throw err(401, 'That code is wrong or already used. Wait for the next one.'); }
+  run('UPDATE users SET totp_on=1, totp_last=? WHERE id=?', step, u.id);
+  return null;
+}
+
 // ---------- live calls: the server only relays connection details, never audio or video ----------
 const calls = new Map();
 const activeCall = id => {
@@ -398,6 +444,7 @@ function sendOtp(value) {
   if (!/^[6-9]\d{9}$/.test(phone)) throw err(400, 'Enter a 10-digit mobile number');
   if (!SHOW_OTP) throw err(503, 'SMS verification is not set up yet');
   if (!limit('otp' + mac(phone), 3, 600000)) throw err(429, 'Too many codes for this number. Try again in 10 minutes.');
+  if (!limit('otpall', OTP_HOURLY, 3600e3)) throw err(429, 'Too many codes are being requested. Try again later.');
   const code = String(crypto.randomInt(1000000)).padStart(6, '0');
   otps.set(mac(phone), { code: mac('otp' + code), expires: Date.now() + 300000, tries: 0 });
   return { ok: true, demoCode: code }; // a real SMS provider would send this instead of returning it
@@ -413,13 +460,38 @@ function checkOtp(value, code) {
 }
 
 // ---------- routes ----------
+const PARENTS = ['Mother', 'Father', 'Guardian'];
 const STAGES = ['New', 'Contacted', 'Interested', 'Applied', 'Admitted'];
 const REPLIES = ['Is this degree recognised by UGC-DEB?', 'What are the fees for this course?', 'Can you call me after 5 pm?', 'My phone is off, use 9812345670 instead.', 'Is a scholarship available?'];
-const chatToken = id => `${id}.${mac('chat' + id).slice(0, 32)}`;
+// A student's chat link carries its expiry date, and closing it cancels every copy.
+const CHAT_DAYS = Number(process.env.CHAT_DAYS || 30);
+const chatSign = (id, until, ver) => mac(`chat.${id}.${until}.${ver}`).slice(0, 32);
+const chatVersion = id => one('SELECT chat_ver v FROM students WHERE id=?', id)?.v || 0;
+const chatToken = (id, until = Date.now() + CHAT_DAYS * 864e5) => `${id}.${until}.${chatSign(id, until, chatVersion(id))}`;
 function chatStudent(t) {
-  const id = Number(String(t).split('.')[0]);
-  if (t !== chatToken(id)) throw err(403, 'Invalid chat link');
-  return id;
+  const [id, until, sign] = String(t).split('.');
+  if (!(Number(until) > Date.now()) || sign !== chatSign(Number(id), Number(until), chatVersion(Number(id)))) throw err(403, 'This chat link has closed');
+  return Number(id);
+}
+function closeChat(id) {
+  run('UPDATE students SET chat_ver=COALESCE(chat_ver,0)+1 WHERE id=?', id);
+  calls.delete(id);
+}
+
+// ---------- floods ----------
+// Before a code is sent the browser must do a small calculation: unnoticed by one person, costly to repeat thousands of times.
+const POW_BITS = Number(process.env.POW_BITS || 16);
+const OTP_HOURLY = Number(process.env.OTP_HOURLY || 100); // ceiling across all visitors, which caps the SMS bill
+const solved = new Map();
+function challenge() {
+  const c = `${Date.now()}.${crypto.randomBytes(12).toString('hex')}`;
+  return { c: `${c}.${mac('pow' + c).slice(0, 32)}`, bits: POW_BITS };
+}
+function checkWork(c, n) {
+  const [at, rand, sign] = String(c || '').split('.');
+  const fresh = sign === mac(`pow${at}.${rand}`).slice(0, 32) && Date.now() - Number(at) < 300000 && !solved.has(c);
+  if (!fresh || crypto.createHash('sha256').update(`${c}.${n}`).digest().readUInt32BE(0) >>> (32 - POW_BITS)) throw err(403, 'The browser check failed. Please try again.');
+  solved.set(c, Date.now());
 }
 
 async function api(req, res, url, body, raw) {
@@ -428,8 +500,14 @@ async function api(req, res, url, body, raw) {
 
   // Public side: students are outside the office. These routes never return stored data except their own chat.
   if (key === 'GET /api/config') return { demo: DEMO };
+  if (key === 'GET /api/challenge') {
+    if (!limit('pow' + ip, 30)) throw err(429, 'Too many requests. Try again in a minute.');
+    return challenge();
+  }
   if (key === 'POST /api/otp') {
     if (!limit('otpip' + ip, 10)) throw err(429, 'Too many requests. Try again in a minute.');
+    if (!limit('otphour' + ip, 20, 3600e3)) throw err(429, 'Too many codes from this connection. Try again later.');
+    checkWork(body.c, body.n);
     return sendOtp(body.phone);
   }
   // Meta calls this from outside the office, so it is trusted only by its signature.
@@ -469,10 +547,17 @@ async function api(req, res, url, body, raw) {
     const c = one('SELECT u.name FROM students s JOIN users u ON u.id=s.owner WHERE s.id=?', r.id);
     return { ok: true, chat: chatToken(r.id), counsellor: c.name };
   }
+  const busy = id => { if (!limit('say' + id, 20, 600000)) throw err(429, 'Too many messages. Please wait a few minutes.'); };
+  if (key === 'POST /api/chat/close') {
+    if (!limit('chat' + ip, 60)) throw err(429, 'Slow down');
+    const id = chatStudent(body.t);
+    closeChat(id); audit('student', 'chat link closed', 'student ' + id, ip);
+    return { ok: true };
+  }
   if (p === '/api/chat') {
     if (!limit('chat' + ip, 60)) throw err(429, 'Slow down');
     const id = chatStudent(m === 'GET' ? url.searchParams.get('t') : body.t);
-    if (m === 'POST') ingest({ studentId: id, channel: 'webchat', direction: 'in', text: body.text });
+    if (m === 'POST') { busy(id); ingest({ studentId: id, channel: 'webchat', direction: 'in', text: body.text }); }
     return { messages: all("SELECT direction,body,at FROM events WHERE student_id=? AND channel='webchat' AND direction IN ('in','out') ORDER BY id", id) };
   }
 
@@ -496,6 +581,7 @@ async function api(req, res, url, body, raw) {
     if (m === 'POST') {
       if (!['whatsapp', 'sms', 'email'].includes(body.channel)) throw err(400, 'Choose a channel');
       if (!String(body.text || '').trim()) throw err(400, 'Write a message');
+      busy(id);
       ingest({ studentId: id, channel: body.channel, direction: 'in', text: body.text, simulated: true });
     }
     return { messages: all("SELECT channel,direction,body,at FROM events WHERE student_id=? AND channel IN ('whatsapp','sms','email') AND direction IN ('in','out') ORDER BY at, id", id) };
@@ -530,10 +616,12 @@ async function api(req, res, url, body, raw) {
   catch (e) { if (limit('deny' + ip, 5)) audit('unknown', 'blocked: device', e.message, ip); throw e; }
 
   if (key === 'POST /api/login') {
-    if (!limit('login' + ip, 30) || !limit('login' + ip + String(body.username).slice(0, 30), 5)) throw err(429, 'Too many attempts. Wait a minute.');
+    if (!limit('login' + ip, 30) || !limit('login' + ip + String(body.username).slice(0, 30), 10)) throw err(429, 'Too many attempts. Wait a minute.');
     const u = one('SELECT * FROM users WHERE username=?', String(body.username).trim().toLowerCase());
     const given = u && crypto.scryptSync(String(body.password), u.salt, 32);
     if (!u || !crypto.timingSafeEqual(given, Buffer.from(u.pass, 'hex'))) { audit(String(body.username).slice(0, 30), 'login failed', '', ip); throw err(401, 'Wrong username or password'); }
+    const ask = secondStep(u, body.code, ip);
+    if (ask) return ask;
     const sid = crypto.randomBytes(24).toString('hex');
     sessions.set(sid, { uid: u.id, device, seen: Date.now() });
     res.setHeader('Set-Cookie', `sid=${sid}; HttpOnly; SameSite=Strict; Path=/${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
@@ -613,6 +701,19 @@ async function api(req, res, url, body, raw) {
       const detail = { ...view(s), events: all('SELECT channel,direction,body,simulated,at FROM events WHERE student_id=? ORDER BY at DESC, id DESC', s.id) };
       return canReassign(u) ? { ...detail, owner: s.owner, counsellors: assignable(u) } : detail;
     }
+    // Marks a number the student shared as a parent's. The digits are never shown or typed.
+    if (m === 'POST' && action === 'relation') {
+      const relation = body.relation || '';
+      if (relation && !PARENTS.includes(relation)) throw err(400, 'Choose whose number this is');
+      const changed = run("UPDATE contacts SET label=? WHERE id=? AND student_id=? AND label!='Primary'", relation || 'Shared by student', Number(body.contact), s.id).changes;
+      if (!changed) throw err(400, 'Only a number the student shared can be marked');
+      log('contact marked', `student ${s.id}: ${relation || 'not a parent'}`);
+      return { ok: true };
+    }
+    if (m === 'POST' && action === 'closechat') {
+      closeChat(s.id); log('chat link closed', 'student ' + s.id);
+      return { ok: true };
+    }
     if (m === 'POST' && action === 'reassign') {
       if (!canReassign(u)) { log('blocked: reassign attempt', 'student ' + s.id); throw err(403, 'Team leads and managers only'); }
       const target = assignable(u).find(c => c.id === Number(body.owner));
@@ -646,7 +747,7 @@ async function api(req, res, url, body, raw) {
       const c = one('SELECT * FROM contacts WHERE id=? AND student_id=?', Number(body.contact), s.id)
         || one('SELECT * FROM contacts WHERE student_id=? ORDER BY id LIMIT 1', s.id);
       dec(c.enc); // the server alone resolves the number; a telephony provider would receive it here
-      ingest({ studentId: s.id, channel: action, direction: 'out', text: action === 'call' ? `Headset call to ${c.label.toLowerCase()} number` : 'Video session started', by: u.id, simulated: true });
+      ingest({ studentId: s.id, channel: action, direction: 'out', text: action === 'call' ? `Headset call to ${c.label.toLowerCase()}${PARENTS.includes(c.label) ? "'s" : ''} number` : 'Video session started', by: u.id, simulated: true });
       if (s.stage === 'New') run("UPDATE students SET stage='Contacted' WHERE id=?", s.id);
       log(action + ' started', 'student ' + s.id);
       return { ok: true, masked: c.masked };
@@ -771,7 +872,11 @@ const server = http.createServer((req, res) => {
     }
   });
 });
-setInterval(() => { for (const [k, t] of nonces) if (Date.now() - t > 300000) nonces.delete(k); }, 60000).unref();
+setInterval(() => {
+  for (const map of [nonces, solved]) for (const [k, t] of map) if (Date.now() - t > 300000) map.delete(k);
+  for (const [k, hits] of buckets) if (Date.now() - hits.at(-1) > 3600e3) buckets.delete(k);
+  for (const [k, o] of otps) if (Date.now() > o.expires) otps.delete(k);
+}, 60000).unref();
 
 seed({ one, run, createStudent, ingest });
 server.listen(PORT, () => console.log(`EduCRM on http://localhost:${PORT}${DEMO ? '  (DEMO MODE: fake data only)' : ''}`));

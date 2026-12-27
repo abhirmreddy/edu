@@ -14,7 +14,7 @@ module.exports = ({ one, run, createStudent, ingest }) => {
   const courses = ['MBA', 'BBA', 'MCA', 'BCA', 'B.Com'];
   const asks = ['What are the fees?', 'Is there a scholarship?', 'What is the last date to apply?', 'Is this degree UGC-DEB recognised?'];
   names.forEach((name, i) => {
-    const { id } = createStudent({ name, phone: String(9000000101 + i * 7919), email: name.split(' ')[0].toLowerCase() + '@example.com', course: courses[i % 5], best: ['9 to 12 AM', '12 to 3 PM', '3 to 5 PM', '5 to 7 PM', '7 to 9 PM'][i % 5], source: ['Website', 'Walk-in', 'Website'][i % 3] });
+    const { id } = createStudent({ name, phone: String(9000000101 + i * 7919), email: name.split(' ')[0].toLowerCase() + '@example.com', course: courses[i % 5], best: ['9 AM to 12 PM', '12 PM to 3 PM', '3 PM to 5 PM', '5 PM to 7 PM', '7 PM to 9 PM'][i % 5], source: ['Website', 'Walk-in', 'Website'][i % 3] });
     // Each counsellor gets one of each situation, so the queue looks like a real working day.
     const kind = Math.floor(i / 3) % 5; // 0 asked a question, 1 follow-up due, 2 new enquiry, 3 gone quiet, 4 call booked
     const stage = ['Interested', 'Contacted', 'New', 'Contacted', i % 3 ? 'Admitted' : 'Applied'][kind];

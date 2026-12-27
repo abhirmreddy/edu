@@ -10,7 +10,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-'));
 const BASE = 'http://127.0.0.1:3999';
-const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT: '3999', DATA_DIR: dir, DEMO_MODE: '0', DATA_KEY: 'test-key', DEMO_PASSWORD: 'demo-pass-2026', WA_API: 'http://127.0.0.1:3997', WA_TOKEN: 't', WA_PHONE_ID: '111', WA_APP_SECRET: 's', WA_VERIFY_TOKEN: 'v', SHOW_OTP: '1', TRUST_PROXY: '1', VIEW_LIMIT: '5', IDLE_MS: '3000' }, stdio: ['ignore', 'pipe', 'inherit'] });
+const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT: '3999', DATA_DIR: dir, DEMO_MODE: '0', DATA_KEY: 'test-key', DEMO_PASSWORD: 'demo-pass-2026', WA_API: 'http://127.0.0.1:3997', WA_TOKEN: 't', WA_PHONE_ID: '111', WA_APP_SECRET: 's', WA_VERIFY_TOKEN: 'v', SHOW_OTP: '1', POW_BITS: '8', TRUST_PROXY: '1', VIEW_LIMIT: '5', IDLE_MS: '3000' }, stdio: ['ignore', 'pipe', 'inherit'] });
 
 const keys = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
 let id, cookie = '';
@@ -26,7 +26,18 @@ async function call(method, url, data, { sign = true, headers = {} } = {}) {
   if (r.headers.get('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
   return { status: r.status, text: await r.text(), sent: h };
 }
-const getCode = async phone => JSON.parse((await call('POST', '/api/otp', { phone }, { sign: false })).text).demoCode;
+async function work() {
+  const { c, bits } = JSON.parse((await call('GET', '/api/challenge', null, { sign: false })).text);
+  for (let n = 0; ; n++) if (crypto.createHash('sha256').update(`${c}.${n}`).digest().readUInt32BE(0) >>> (32 - bits) === 0) return { c, n };
+}
+const getCode = async phone => JSON.parse((await call('POST', '/api/otp', { phone, ...await work() }, { sign: false })).text).demoCode;
+// The authenticator app's side of the second sign-in step.
+function totp(base32, step = Math.floor(Date.now() / 30000)) {
+  const bits = [...base32].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step));
+  const h = crypto.createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)))).update(msg).digest();
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
 const enquire = async data => call('POST', '/api/enquiry', { consent: 'on', ...data, otp: await getCode(data.phone) }, { sign: false });
 const ok = (name, cond) => { assert.ok(cond, name); console.log('PASS', name); };
 
@@ -43,7 +54,14 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('PASS', name); }
   const light = async headers => JSON.parse((await call('POST', '/api/status', { jwk: keys.publicKey.export({ format: 'jwk' }) }, { sign: false, headers })).text);
   const inside = await light(), outside = await light({ 'x-forwarded-for': '203.0.113.9' });
   ok('status light reports each check and nothing else', inside.office && inside.device && !outside.office && Object.keys(outside).join() === 'office,device');
-  ok('approved office device signs in', (await call('POST', '/api/login', login)).status === 200);
+  const first = await call('POST', '/api/login', login), { setup, needCode } = JSON.parse(first.text);
+  ok('a password alone does not sign in', needCode && !!setup && !cookie);
+  const wrong = totp(setup) === '000000' ? '111111' : '000000';
+  ok('a wrong code is turned away', (await call('POST', '/api/login', { ...login, code: wrong })).status === 401);
+  const signCode = totp(setup);
+  ok('approved office device signs in', (await call('POST', '/api/login', { ...login, code: signCode })).status === 200);
+  ok('the setup key is not shown again', !JSON.parse((await call('POST', '/api/login', login)).text).setup);
+  ok('a used code cannot be used again', (await call('POST', '/api/login', { ...login, code: signCode })).status === 401);
   ok('stolen cookie without device key fails', (await call('GET', '/api/students', null, { sign: false })).status === 403);
   const list = await call('GET', '/api/students');
   ok('no full mobile number in the list', list.status === 200 && !/[6-9]\d{9}/.test(list.text));
@@ -71,6 +89,9 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('PASS', name); }
   const probe = db.prepare('SELECT id FROM students WHERE owner=(SELECT id FROM users WHERE username=?) AND id!=?').get('amit', sid).id;
   for (const text of ['Fees are 45,000 per year. Last date is 30/06/2027.', 'Hostel is 8500 per month.', 'B.Tech is 4 years with 120 seats.', 'Round 2 starts in room 204.', 'Score above 75 in 12th is needed.'])
     ok('guard allows: ' + text, (await call('POST', `/api/students/${probe}/send`, { channel: 'sms', text })).status === 200);
+  for (const text of ['amit at the rate gmail', 'amit @ g mail . com', 'amit gma1l', 'what is your email id'])
+    ok('mail ID is stopped: ' + text, (await call('POST', `/api/students/${probe}/send`, { channel: 'sms', text })).status === 422);
+  ok('ordinary talk about email is allowed', (await call('POST', `/api/students/${probe}/send`, { channel: 'sms', text: 'We have emailed the brochure. We offer B.Com too.' })).status === 200);
   ok('enquiry without consent is refused', (await call('POST', '/api/enquiry', { name: 'No Consent', phone: '9876500000' }, { sign: false })).status === 400);
   ok('badly formed name or email is refused', (await enquire({ name: '12345', phone: '9876500001' })).status === 400 && (await enquire({ name: 'Bad Email', phone: '9876500002', email: 'a@b' })).status === 400);
   const who = { consent: 'on', name: 'Test Student', phone: '9876543210', message: 'My dad is on 98123 45670' };
@@ -93,6 +114,13 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('PASS', name); }
   const offer = await call('POST', `/api/students/${newId}/live`, { kind: 'video', offer: 'v=0 offer' });
   const ring = JSON.parse((await call('GET', '/api/call?t=' + chatT, null, { sign: false })).text);
   ok('student is offered the call', offer.status === 200 && ring.offer === 'v=0 offer');
+  const sha = s => crypto.createHash('sha256').update(s).digest();
+  const past = Date.now() - 1000, stale = crypto.createHmac('sha256', sha('test-key')).update(`chat.${newId}.${past}.0`).digest('hex').slice(0, 32);
+  ok('an expired chat link is refused', (await call('GET', `/api/chat?t=${newId}.${past}.${stale}`, null, { sign: false })).status === 403);
+  ok('a code is not sent without the browser check', (await call('POST', '/api/otp', { phone: '9876500099' }, { sign: false })).status === 403);
+  const once = await work();
+  await call('POST', '/api/otp', { phone: '9876500098', ...once }, { sign: false });
+  ok('a browser check works only once', (await call('POST', '/api/otp', { phone: '9876500097', ...once }, { sign: false })).status === 403);
   ok('a call needs the student chat link', (await call('GET', `/api/call?t=${newId}.wrong`, null, { sign: false })).status === 403);
   await call('POST', '/api/call', { t: chatT, id: ring.id, answer: 'v=0 answer' }, { sign: false });
   ok('counsellor receives the answer', (await call('GET', `/api/students/${newId}/live`)).text.includes('v=0 answer'));
@@ -104,7 +132,21 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('PASS', name); }
   const note = await call('POST', `/api/students/${sid}/outcome`, { outcome: 'connected', note: 'his number is 98123 45670' });
   ok('guard blocks numbers in call notes', note.status === 422);
   const mine = cookie;
-  await call('POST', '/api/login', { username: 'lead', password: login.password });
+  const mark = async (contact, relation) => (await call('POST', `/api/students/${sid}/relation`, { contact, relation })).status;
+  const primary = db.prepare("SELECT id FROM contacts WHERE student_id=? AND label='Primary'").get(sid).id;
+  ok("the student's own number cannot be relabelled", await mark(primary, 'Mother') === 400);
+  const link = (n, until = Date.now() + 864e5) => `${n}.${until}.${crypto.createHmac('sha256', crypto.createHash('sha256').update('test-key').digest()).update(`chat.${n}.${until}.0`).digest('hex').slice(0, 32)}`;
+  const theirs = link(sid);
+  ok('a current chat link opens', (await call('GET', '/api/chat?t=' + theirs, null, { sign: false })).status === 200);
+  await call('POST', '/api/chat', { t: theirs, text: "my mother's number is 9812300077" }, { sign: false });
+  const shared = db.prepare("SELECT id FROM contacts WHERE student_id=? AND label!='Primary' ORDER BY id DESC").get(sid).id;
+  ok("a shared number can be saved as a parent's", await mark(shared, 'Mother') === 200);
+  const detail = await call('GET', `/api/students/${sid}`);
+  ok("the parent's number stays masked", detail.text.includes('"label":"Mother"') && !detail.text.includes('9812300077'));
+  await call('POST', `/api/students/${sid}/closechat`, {});
+  ok('a counsellor can cancel a chat link', (await call('GET', '/api/chat?t=' + theirs, null, { sign: false })).status === 403);
+  const leadLogin = { username: 'lead', password: login.password };
+  await call('POST', '/api/login', { ...leadLogin, code: totp(JSON.parse((await call('POST', '/api/login', leadLogin)).text).setup) });
   const alerts = JSON.parse((await call('GET', '/api/alerts')).text).alerts;
   ok('alerts hide digits, number words and emails', alerts.length > 0 && alerts.every(a => !/\p{N}|amit@|nine|eight/iu.test(a.text)));
   ok('viewing alerts is logged', rows('viewed alerts') === 1);
@@ -157,6 +199,8 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('PASS', name); }
   let idle;
   for (let i = 0; i < 4; i++) { await new Promise(r => setTimeout(r, 1000)); idle = await call('GET', `/api/students/${sid}/pulse`); }
   ok('automatic refresh does not keep a session alive', idle.status === 401);
+  await call('POST', '/api/chat/close', { t: chatT }, { sign: false });
+  ok('a student can close their own chat link', (await call('GET', '/api/chat?t=' + chatT, null, { sign: false })).status === 403);
   assert.throws(() => db.exec('DELETE FROM audit'), /append-only/); console.log('PASS audit rows cannot be deleted');
   console.log('\nAll checks passed.');
 })().catch(e => { console.error('FAIL', e.message); process.exitCode = 1; }).finally(() => server.kill());
