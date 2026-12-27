@@ -590,3 +590,40 @@ body.office:has(#tour:not([hidden])) main{padding-bottom:300px}
 @media(max-width:600px){body.office .sendbar{flex-wrap:wrap}.vault{overflow-x:clip}}
 @media(max-width:600px){body.office:has(>#tourmode) main{padding-top:64px}}
 @media(min-width:601px){#tour.left{right:auto;left:20px}}
+
+/* tour: fuller explanations, and the same card on the student page */
+#tour{width:340px;max-height:calc(100vh - 90px);overflow:auto}
+#tour p b{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#f2c56b}
+#tour p.turn{background:#ffffff14;border-radius:10px;padding:8px 10px;color:#fff}
+#tour p.why-it{font-size:13px}
+body.apply #tour button{min-height:0;font-family:inherit}
+body.apply #tour .go,body.apply #tour .quiet{width:auto;padding:9px 16px;font-size:13px;border-radius:99px}
+body.apply #tour .quiet{background:transparent;color:#d4d7ea;border:1px solid #ffffff33}
+body.apply #tour .go{background:#f2c56b;color:#1c2140}
+@media(max-width:800px){#tour{width:auto;max-height:46vh}}
+body.apply #tourmode{position:fixed;top:14px;right:16px;left:auto;bottom:auto;width:auto;height:auto;margin:0;padding:6px 8px 6px 14px;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:99px;font-size:12px;box-shadow:0 4px 14px -8px #1c214066;transform:none}
+body.apply #tour .min{width:auto;height:auto;padding:0 4px;background:transparent;border:0;color:#aab0d0;font-size:16px;box-shadow:none}
+body.apply #tour .tour-dots button{width:8px;height:8px;padding:0;margin:0;border:0;box-shadow:none;background:#ffffff33}
+body.apply #tour .tour-dots button[aria-current=true]{width:24px;background:#f2c56b}
+body.apply #tourmode{display:inline-flex;align-items:center;gap:8px}
+body.apply #tourmode i{display:block;flex:none;position:relative;width:30px;height:18px;min-width:30px;border-radius:99px;background:#c9c6d1}
+body.apply #tourmode i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+body.apply #tourmode[aria-checked=true] i{background:#e3a640}
+body.apply #tourmode[aria-checked=true] i::after{transform:translateX(12px)}
+
+/* tour: frosted glass, centred; a compact bar in the corner while exploring */
+body #tour{left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:26px 28px;color:#1c2140;background:rgba(255,255,255,.72);-webkit-backdrop-filter:blur(22px) saturate(1.5);backdrop-filter:blur(22px) saturate(1.5);border:1px solid rgba(255,255,255,.95);box-shadow:0 30px 80px -20px #1c214066,0 0 0 1px #1c214014;border-radius:24px;animation:tour-fade .25s ease-out;z-index:30}
+@keyframes tour-fade{from{opacity:0}}
+body #tour h2{color:#1c2140;font-size:22px}body #tour p,body #tour p.turn{color:#2f3559}body #tour p.turn{background:#1c21400d}
+body #tour p b,body #tour .eyebrow,body #tour p.cost{color:#9a5b00}
+body #tour .tour-dots button{background:#1c214055}body #tour .tour-dots button[aria-current=true]{background:#e3a640}
+body.office #tour .quiet,body.apply #tour .quiet{background:#ffffffb3;color:#1c2140;border:1px solid #1c214026}
+body.office #tour .go,body.apply #tour .go{background:#1c2140;color:#fff;border:0}
+body #tour .wide{flex:1 0 100%}body #tour .tour-acts .next{margin-left:auto}
+body #tour .min{color:#6e6e73}
+body #tour.mini{left:auto;top:auto;transform:none;right:18px;bottom:18px;width:auto;max-width:calc(100vw - 36px);display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:99px}
+body #tour.mini.left{right:auto;left:18px}
+body #tour.mini span{font-size:13px;font-weight:600;line-height:1.25;padding:0 4px}body #tour.mini small{display:block;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#9a5b00}
+body.office #tour.mini button,body.apply #tour.mini button{padding:8px 13px;flex:none}
+body #tour[hidden]{display:none}body.kiosk #tour{display:none}
+body:has(#tour.mini) main{padding-bottom:90px}
